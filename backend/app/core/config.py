@@ -78,6 +78,15 @@ class Settings(BaseSettings):
     COMPUTER_REQUIRE_CONFIRMATION_FOR_TEXT: bool = True
     COMPUTER_REQUIRE_CONFIRMATION_FOR_KEYPRESS: bool = True
 
+    # Workflow configuration (Phase 10)
+    WORKFLOW_ENABLED: bool = False  # Workflow disabled by default
+    WORKFLOW_MAX_STEPS: int = Field(default=10, gt=0, le=50)
+    WORKFLOW_MAX_RETRIES_PER_STEP: int = Field(default=2, gt=0, le=5)
+    WORKFLOW_MAX_REPLANS: int = Field(default=1, gt=0, le=3)
+    WORKFLOW_MAX_DURATION: int = Field(default=300, gt=0, le=3600)  # 5 minutes default, max 1 hour
+    WORKFLOW_MAX_TOOL_CALLS: int = Field(default=20, gt=0, le=100)
+    WORKFLOW_REQUIRE_CONFIRMATION_FOR_COMPUTER_ACTIONS: bool = True
+
 
 @lru_cache
 def get_settings() -> Settings:

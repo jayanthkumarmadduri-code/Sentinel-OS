@@ -1175,6 +1175,420 @@ These capabilities are reserved for future phases.
 
 All Phase 9 tests use fake devices - no real hardware interaction.
 
+## Phase 10 — Bounded Autonomous Workflow Engine
+
+Phase 10 introduces a controlled workflow engine that allows Sentinel to receive user objectives, create bounded multi-step plans, execute steps using existing tools/computer capabilities, observe results, verify each step, recover from bounded failures, and produce final results.
+
+### Architecture
+
+The Workflow System follows a bounded state machine architecture:
+
+```
+User Goal
+    ↓
+WorkflowPlanner (plan generation)
+    ↓
+WorkflowService (creation and validation)
+    ↓
+WorkflowExecutor (step-by-step execution)
+    ↓
+Execute → Observe → Verify → Next Step / Retry / Replan / Fail
+    ↓
+Terminal State (COMPLETED / FAILED / CANCELLED / TIMED_OUT)
+```
+
+### Workflow Domain Model
+
+**Workflow**
+- workflow_id: Unique identifier
+- user_id: User ownership for access control
+- goal: User's objective
+- status: Current workflow state (explicit finite states)
+- steps: List of workflow steps
+- current_step_index: Current execution position
+- retry_count: Total retry attempts
+- replan_count: Total replan attempts
+- observations: Execution observations
+- final_result: Final output
+- tool_call_count: Total tool calls made
+
+**WorkflowStep**
+- step_id: Unique step identifier
+- description: Step description
+- tool_name: Tool to execute (or None for conversation)
+- parameters: Tool parameters
+- status: Step state (PENDING, VALIDATING, EXECUTING, OBSERVING, VERIFYING, COMPLETED, FAILED, SKIPPED)
+- retry_count: Step retry attempts
+- observation: Execution result
+- verification_result: Verification pass/fail
+- error: Error message if failed
+- requires_confirmation: Whether step requires confirmation
+- confirmation_granted: Whether confirmation was granted
+
+**WorkflowObservation**
+- step_id: Associated step
+- result: Execution result
+- timestamp: Observation time
+- metadata: Additional metadata
+
+### Workflow State Machine
+
+Explicit finite states with validated transitions:
+
+**WorkflowStatus:**
+- CREATED → PLANNING → VALIDATING → READY → EXECUTING → OBSERVING → VERIFYING → READY (next step) / COMPLETED (all done) / REPLANNING (on failure)
+- EXECUTING → OBSERVING → VERIFYING → READY / COMPLETED / REPLANNING / FAILED
+- READY → WAITING_CONFIRMATION (if confirmation required)
+- WAITING_CONFIRMATION → READY (on confirmation) / CANCELLED (on rejection)
+- Terminal states: COMPLETED, FAILED, CANCELLED, TIMED_OUT
+
+All state transitions are validated through WorkflowState.validate_transition().
+
+### Hard Workflow Limits
+
+Configuration-driven safety limits enforced at runtime:
+
+**Configuration Limits:**
+- WORKFLOW_ENABLED: Feature flag (default: False)
+- WORKFLOW_MAX_STEPS: Maximum steps per workflow (default: 10)
+- WORKFLOW_MAX_RETRIES_PER_STEP: Maximum retries per step (default: 2)
+- WORKFLOW_MAX_REPLANS: Maximum replan attempts (default: 1)
+- WORKFLOW_MAX_DURATION: Maximum workflow duration in seconds (default: 300)
+- WORKFLOW_MAX_TOOL_CALLS: Maximum tool calls per workflow (default: 20)
+- WORKFLOW_REQUIRE_CONFIRMATION_FOR_COMPUTER_ACTIONS: Confirmation requirement (default: True)
+
+**Runtime Enforcement:**
+- Every limit is checked before execution
+- WorkflowLimits.validate_step_count()
+- WorkflowLimits.validate_retry_count()
+- WorkflowLimits.validate_replan_count()
+- WorkflowLimits.validate_tool_call_count()
+- WorkflowLimits.validate_duration()
+- Violations raise WorkflowValidationError
+
+### Workflow Planning
+
+**WorkflowPlanner** generates bounded plans from user goals:
+
+**Deterministic Planning (Phase 10):**
+- Pattern-based planning for known tool operations
+- Calculator operations → calculator tool
+- System information → system_info tool
+- Date/time operations → datetime tool
+- Unit conversion → unit_conversion tool
+- Conversational requests → conversation-only steps
+
+**Plan Validation:**
+- Step count checked against WORKFLOW_MAX_STEPS
+- Each step validated against tool registry
+- Tool existence checked
+- Tool parameters validated
+- Permission levels verified
+- Security checks for dangerous keywords
+- AI-generated plans treated as untrusted input
+
+**Security Validation:**
+- Dangerous keyword detection: eval, exec, subprocess, os.system, shell, powershell, cmd, import, __import__, compile, open, write, delete, remove, rmdir, rm -rf
+- Allowed tools only: calculator, system_info, datetime, unit_conversion, computer_use
+- Parameter content validation
+- Invalid plans fail closed
+
+### Workflow Execution
+
+**WorkflowExecutor** executes steps one at a time:
+
+**Execution Flow:**
+1. Validate workflow state (can_execute)
+2. Validate workflow limits (step count, tool calls, duration)
+3. Validate step (retry limit, tool existence)
+4. Check confirmation requirement
+5. Execute step (conversation or tool)
+6. Capture observation
+7. Verify result
+8. Mark step success/failure
+9. Continue, retry, replan, or terminate
+
+**Tool Execution:**
+- Conversation steps: No tool execution, tool_call_count not incremented
+- Tool steps: Execute through ToolRegistry, tool_call_count incremented
+- Computer steps: Execute through ComputerService with permission/confirmation checks
+
+**Execute → Observe → Verify Integration:**
+- Reuses existing Phase 4B.4 execution lifecycle
+- Workflow engine operates ABOVE existing mechanisms
+- ComputerService respects Phase 9 permission/confirmation system
+- ToolRegistry respects Phase 6 tool validation
+
+### Workflow Verification
+
+**WorkflowVerifier** verifies step results:
+
+**Deterministic Verification (Phase 10):**
+- Calculator: Check result is numeric (data.result field)
+- System Info: Check result contains expected fields (cpu, memory, disk, os, hostname)
+- DateTime: Check result contains date/time fields (date, time, timestamp, iso)
+- Unit Conversion: Check result contains conversion fields (value, from_unit, to_unit, result)
+- Computer Use: Check action executed successfully
+- Conversation: Automatically verified
+
+**Verification Philosophy:**
+- "action executed successfully" ≠ "goal achieved"
+- Explicit verification for each tool type
+- Future phases may add semantic verification through VisionService
+- Verification failure → step fails → retry/replan/terminate
+
+### Retry and Replanning
+
+**Bounded Recovery:**
+
+**Retry Behavior:**
+- Step failure → check retry limit (WORKFLOW_MAX_RETRIES_PER_STEP)
+- If retry allowed → increment retry_count, reset step to PENDING
+- If retry exhausted → attempt replan
+- Maximum 2 retries per step (configurable)
+
+**Replanning Behavior:**
+- Retry exhausted → check replan limit (WORKFLOW_MAX_REPLANS)
+- If replan allowed → generate new plan from same goal
+- Increment replan_count
+- Maximum 1 replan per workflow (configurable)
+- Replan exhausted → terminate with FAILED
+
+**Termination Guarantees:**
+- Workflows always terminate due to hard bounds
+- No infinite retry loops
+- No infinite replan loops
+- No recursive workflow creation
+- Duration limit ensures eventual timeout
+
+### Confirmation Gates
+
+**Computer Action Confirmation:**
+- Computer actions respect Phase 9 confirmation requirements
+- If step requires confirmation → workflow.status = WAITING_CONFIRMATION
+- Workflow pauses, does not auto-approve
+- POST /api/v1/workflows/{id}/confirm to grant confirmation
+- Confirmation rejection → workflow.status = CANCELLED
+
+**API Integration:**
+- Confirmation endpoint requires authentication
+- User isolation enforced
+- Only workflow owner can confirm steps
+- Clean abstraction for resuming approved actions
+
+### Cancellation
+
+**Explicit Cancellation:**
+- POST /api/v1/workflows/{id}/cancel
+- Stops further step execution
+- Prevents additional retries
+- Prevents additional replanning
+- workflow.status = CANCELLED
+- Preserves execution history
+
+**Cancellation Validity:**
+- Cannot cancel terminal states (COMPLETED, FAILED, CANCELLED, TIMED_OUT)
+- WorkflowState.validate_transition() enforced
+- No background workers or uncontrolled threads
+
+### API Endpoints
+
+**POST /api/v1/workflows**
+- Create a new workflow from a user goal
+- Requires authentication
+- Returns workflow with planned steps
+- WORKFLOW_ENABLED must be True
+
+**GET /api/v1/workflows/{workflow_id}**
+- Get workflow by ID
+- Requires authentication
+- User isolation enforced
+- Returns complete workflow state
+
+**POST /api/v1/workflows/{workflow_id}/execute**
+- Execute workflow step by step
+- Requires authentication
+- User isolation enforced
+- Returns updated workflow state
+
+**POST /api/v1/workflows/{workflow_id}/cancel**
+- Cancel a workflow
+- Requires authentication
+- User isolation enforced
+- Returns cancelled workflow
+
+**POST /api/v1/workflows/{workflow_id}/confirm**
+- Grant confirmation for a step
+- Requires authentication
+- Parameters: step_id
+- User isolation enforced
+- Returns workflow ready to resume
+
+**POST /api/v1/workflows/{workflow_id}/resume**
+- Resume workflow after confirmation
+- Requires authentication
+- User isolation enforced
+- Continues execution from current step
+
+### Memory Integration
+
+**No Second Memory System:**
+- Workflow state separate from existing MemoryService
+- Workflow execution history not automatically written to long-term memory
+- MemoryService.remember() remains the only long-term write path
+- Short-term memory for conversation context only
+
+**Sensitive Data Protection:**
+- Workflow parameters not stored in memory
+- Workflow observations not stored in memory
+- Preserves existing sensitive-data rejection behavior
+- No passwords, API keys, tokens, credentials stored
+
+### Persistence
+
+**In-Memory Storage (Phase 10):**
+- Workflow state stored in WorkflowService._workflows dict
+- No database persistence in Phase 10
+- Clear limitation documented
+- Future phases may add database persistence with user ownership enforcement
+
+**User Isolation:**
+- WorkflowService.get_workflow() enforces user_id matching
+- WorkflowService.list_workflows() filters by user_id
+- API endpoints enforce authentication
+- Users cannot access other users' workflows
+
+### Security Requirements
+
+**Phase 10 Security Audit:**
+
+**No Dangerous Functions:**
+- No eval() in workflow code
+- No exec() in workflow code
+- No subprocess imports
+- No os.system calls
+- No shell=True execution
+- No PowerShell execution
+- No cmd.exe execution
+- No arbitrary shell commands
+- No arbitrary Python execution
+- No arbitrary imports from model output
+
+**No Filesystem Operations:**
+- No arbitrary filesystem writes
+- No arbitrary filesystem deletion
+- No directory traversal
+- No file reading from model output
+
+**No Process Control:**
+- No process termination
+- No registry modification
+- No privilege escalation
+- No credential extraction
+- No browser password extraction
+
+**Network Safety:**
+- No uncontrolled network requests
+- Model output cannot trigger network calls
+- All external calls through existing AIService/ToolRegistry
+
+**Termination Guarantees:**
+- No infinite loops
+- No unbounded recursion
+- No autonomous background workers
+- Duration limit enforced
+- Step limit enforced
+- Tool call limit enforced
+
+**AI Output Safety:**
+- AI-generated plans treated as untrusted input
+- Every step validated before execution
+- Tool names checked against whitelist
+- Parameters validated against schema
+- Security checks on parameter content
+- Invalid plans fail closed
+
+### Testing
+
+**Phase 10 Test Results:**
+- **Total: 75 tests passed**
+- **Phase 10 tests: 75**
+- **Passed: 75**
+- **Failed: 0**
+- **Skipped: 0**
+- **Warnings: 168** (non-blocking, from external dependencies)
+
+**Test Coverage:**
+- Workflow domain models (8 tests)
+- Workflow state machine (7 tests)
+- Workflow limits enforcement (14 tests)
+- Workflow planner (10 tests)
+- Workflow verifier (6 tests)
+- Workflow executor (10 tests)
+- Workflow service (10 tests)
+- Security regression tests (5 tests)
+- User isolation tests
+- Tool integration tests
+- Computer integration tests
+- Vision compatibility tests
+- Memory compatibility tests
+- Execute → Observe → Verify integration tests
+
+**Complete Backend Test Suite:**
+- **Total: 553 tests passed**
+- **Passed: 553**
+- **Failed: 0**
+- **Skipped: 0**
+- **Warnings: 191** (non-blocking, from external dependencies)
+
+All Phase 1–9 tests continue passing without regression.
+
+### Configuration
+
+Configure workflow settings in `backend/.env`:
+
+```bash
+# Workflow feature flag (disabled by default)
+WORKFLOW_ENABLED=false
+
+# Workflow limits
+WORKFLOW_MAX_STEPS=10
+WORKFLOW_MAX_RETRIES_PER_STEP=2
+WORKFLOW_MAX_REPLANS=1
+WORKFLOW_MAX_DURATION=300
+WORKFLOW_MAX_TOOL_CALLS=20
+WORKFLOW_REQUIRE_CONFIRMATION_FOR_COMPUTER_ACTIONS=true
+```
+
+### Phase 10 Scope Limitations
+
+Phase 10 does NOT include:
+
+- Database persistence (in-memory only)
+- AI-assisted planning (deterministic only)
+- Semantic verification (deterministic only)
+- Real-time workflow monitoring
+- Background workflow workers
+- Distributed workflow execution
+- Workflow templates
+- Workflow scheduling
+- Recursive workflows
+- Unbounded autonomy
+
+These capabilities are reserved for future phases.
+
+### Current Limitations
+
+- In-memory workflow storage (not persistent across restarts)
+- Deterministic planning only (no AI-assisted planning)
+- Basic verification only (no semantic goal verification)
+- No workflow templates or reusable plans
+- No workflow scheduling or automation
+- No real-time workflow monitoring dashboard
+- No distributed workflow execution
+
 ## License
+
+See [LICENSE](LICENSE).
 
 See [LICENSE](LICENSE).

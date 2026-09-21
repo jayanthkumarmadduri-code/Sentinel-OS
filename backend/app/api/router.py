@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 
 from app.api.routes import ai, auth, memory, sentinel, users, vision, voice
-from app.api.routes import voice_session, computer
+from app.api.routes import voice_session, computer, workflow
 
 api_router = APIRouter()
 api_router.include_router(ai.router)
@@ -13,5 +13,6 @@ api_router.include_router(vision.router)
 api_router.include_router(voice.router)
 api_router.include_router(voice_session.router)
 api_router.include_router(computer.router)
+api_router.include_router(workflow.router)
 
 __all__ = ["api_router"]
