@@ -2,20 +2,28 @@ import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { ChatWindow } from '@/components/chat/ChatWindow';
 import { InputBar } from '@/components/chat/InputBar';
-import { MOCK_CONVERSATIONS } from '@/data/mock';
+import { Loading } from '@/components/ui/Loading';
+import { Error } from '@/components/ui/Error';
+import { sentinelApi } from '@/api/sentinel';
 import type { Conversation, Message } from '@/types';
 
-const MOCK_REPLY =
-  "I understand your question. As a mock response, I'm confirming that SentinelOS is running correctly with all UI components functional. In production, this would connect to the AI inference engine.";
-
 export function ChatPage() {
-  const [conversations, setConversations] = useState(MOCK_CONVERSATIONS);
+  const [conversations, setConversations] = useState<Conversation[]>([
+    {
+      id: 'conv-1',
+      title: 'New Conversation',
+      messages: [],
+      updatedAt: new Date().toISOString(),
+    },
+  ]);
   const [activeId, setActiveId] = useState(conversations[0]?.id ?? '');
   const [isTyping, setIsTyping] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const activeConversation = conversations.find((c) => c.id === activeId);
 
-  const handleSend = (content: string) => {
+  const handleSend = async (content: string) => {
+    setError(null);
     const userMessage: Message = {
       id: `msg-${Date.now()}`,
       role: 'user',
@@ -32,11 +40,14 @@ export function ChatPage() {
     );
 
     setIsTyping(true);
-    setTimeout(() => {
+
+    try {
+      const response = await sentinelApi.chat({ message: content });
+
       const assistantMessage: Message = {
         id: `msg-${Date.now() + 1}`,
         role: 'assistant',
-        content: MOCK_REPLY,
+        content: response.response,
         timestamp: new Date().toISOString(),
       };
 
@@ -51,8 +62,15 @@ export function ChatPage() {
             : conv,
         ),
       );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to send message. Please try again.'
+      );
+    } finally {
       setIsTyping(false);
-    }, 1200);
+    }
   };
 
   const handleNewConversation = () => {
@@ -64,6 +82,10 @@ export function ChatPage() {
     };
     setConversations((prev) => [newConv, ...prev]);
     setActiveId(newConv.id);
+  };
+
+  const handleRetry = () => {
+    setError(null);
   };
 
   return (
@@ -102,6 +124,11 @@ export function ChatPage() {
         {activeConversation ? (
           <>
             <ChatWindow messages={activeConversation.messages} />
+            {error && (
+              <div className="px-6 pb-2">
+                <Error message={error} onRetry={handleRetry} showRetry />
+              </div>
+            )}
             {isTyping && <TypingIndicator />}
             <InputBar onSend={handleSend} disabled={isTyping} />
           </>

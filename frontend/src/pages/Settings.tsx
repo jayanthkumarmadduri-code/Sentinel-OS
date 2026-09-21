@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Save, RotateCcw } from 'lucide-react';
+import { Save, RotateCcw, Info } from 'lucide-react';
 import {
   DEFAULT_SETTINGS,
   MODEL_OPTIONS,
@@ -46,7 +46,7 @@ export function SettingsPage() {
       </div>
 
       <SettingsSection title="General">
-        <SettingRow label="Language" description="Interface language">
+        <SettingRow label="Language" description="Interface language (UI-only)">
           <select
             value={settings.language}
             onChange={(e) => update('language', e.target.value)}
@@ -60,36 +60,43 @@ export function SettingsPage() {
           </select>
         </SettingRow>
 
-        <SettingRow label="Notifications" description="Enable desktop notifications">
+        <SettingRow label="Notifications" description="Enable desktop notifications (UI-only)">
           <Toggle
             checked={settings.notifications}
             onChange={(v) => update('notifications', v)}
           />
         </SettingRow>
 
-        <SettingRow label="Auto-save" description="Automatically save conversations">
+        <SettingRow label="Auto-save" description="Automatically save conversations (UI-only)">
           <Toggle checked={settings.autoSave} onChange={(v) => update('autoSave', v)} />
         </SettingRow>
       </SettingsSection>
 
       <SettingsSection title="AI Model">
-        <SettingRow label="Active Model" description="Select the inference model">
-          <select
-            value={settings.model}
-            onChange={(e) => update('model', e.target.value)}
-            className="input-field w-64"
-          >
-            {MODEL_OPTIONS.map((model) => (
-              <option key={model.id} value={model.id}>
-                {model.name} — {model.description}
-              </option>
-            ))}
-          </select>
+        <SettingRow
+          label="Active Model"
+          description="Backend configured model (read-only)"
+        >
+          <div className="flex items-center gap-2">
+            <select
+              value={settings.model}
+              onChange={(e) => update('model', e.target.value)}
+              className="input-field w-64 opacity-50"
+              disabled
+            >
+              {MODEL_OPTIONS.map((model) => (
+                <option key={model.id} value={model.id}>
+                  {model.name} — {model.description}
+                </option>
+              ))}
+            </select>
+            <Info className="h-4 w-4 text-sentinel-500" title="Configured in backend .env file" />
+          </div>
         </SettingRow>
 
         <SettingRow
           label="Temperature"
-          description={`Creativity level: ${settings.temperature}`}
+          description={`Creativity level: ${settings.temperature} (UI-only)`}
         >
           <input
             type="range"
@@ -102,7 +109,7 @@ export function SettingsPage() {
           />
         </SettingRow>
 
-        <SettingRow label="Max Tokens" description="Maximum response length">
+        <SettingRow label="Max Tokens" description="Maximum response length (UI-only)">
           <select
             value={settings.maxTokens}
             onChange={(e) => update('maxTokens', parseInt(e.target.value))}
@@ -117,7 +124,7 @@ export function SettingsPage() {
       </SettingsSection>
 
       <SettingsSection title="Appearance">
-        <SettingRow label="Theme" description="Application color theme">
+        <SettingRow label="Theme" description="Application color theme (UI-only)">
           <div className="flex gap-2">
             {(['dark', 'light'] as const).map((theme) => (
               <button

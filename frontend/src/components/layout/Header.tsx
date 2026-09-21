@@ -1,5 +1,6 @@
 import { useLocation } from 'react-router-dom';
-import { Minus, Square, X, Search, Bell } from 'lucide-react';
+import { Minus, Square, X, Search, Bell, LogOut } from 'lucide-react';
+import { useAuth } from '@/contexts/AuthContext';
 
 const PAGE_TITLES: Record<string, string> = {
   '/': 'Dashboard',
@@ -10,7 +11,12 @@ const PAGE_TITLES: Record<string, string> = {
 
 export function Header() {
   const { pathname } = useLocation();
+  const { logout, currentUser } = useAuth();
   const title = PAGE_TITLES[pathname] ?? 'SentinelOS';
+
+  const handleLogout = () => {
+    logout();
+  };
 
   return (
     <header className="drag-region flex h-14 shrink-0 items-center justify-between border-b border-sentinel-600/30 bg-sentinel-900/40 px-6">
@@ -31,6 +37,14 @@ export function Header() {
         <button className="btn-ghost relative no-drag">
           <Bell className="h-4 w-4" />
           <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-accent-amber" />
+        </button>
+
+        <button
+          onClick={handleLogout}
+          className="btn-ghost no-drag"
+          title="Logout"
+        >
+          <LogOut className="h-4 w-4" />
         </button>
 
         <div className="no-drag ml-2 flex items-center gap-1">

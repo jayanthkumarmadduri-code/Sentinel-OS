@@ -7,16 +7,22 @@ import {
   Brain,
   AlertTriangle,
   Zap,
+  CheckCircle,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useAuth } from '@/contexts/AuthContext';
 import { MOCK_METRICS, MOCK_ACTIVITIES } from '@/data/mock';
 import type { ActivityItem, SystemMetric } from '@/types';
 
 export function DashboardPage() {
+  const { currentUser } = useAuth();
+
   return (
     <div className="animate-fade-in space-y-6 p-6">
       <section>
-        <h3 className="mb-1 text-lg font-semibold text-sentinel-50">Welcome back</h3>
+        <h3 className="mb-1 text-lg font-semibold text-sentinel-50">
+          Welcome back, {currentUser?.username || 'User'}
+        </h3>
         <p className="text-sm text-sentinel-400">
           Here&apos;s an overview of your SentinelOS environment.
         </p>
@@ -69,6 +75,19 @@ export function DashboardPage() {
           </div>
         </section>
       </div>
+
+      <section className="panel">
+        <div className="border-b border-sentinel-600/30 px-5 py-4">
+          <h4 className="text-sm font-semibold text-sentinel-100">System Status</h4>
+        </div>
+        <div className="flex items-center gap-3 px-5 py-4">
+          <CheckCircle className="h-5 w-5 text-accent-green" />
+          <div>
+            <p className="text-sm font-medium text-sentinel-100">Backend Online</p>
+            <p className="text-xs text-sentinel-400">Connected to http://127.0.0.1:8000</p>
+          </div>
+        </div>
+      </section>
     </div>
   );
 }

@@ -1,10 +1,12 @@
-import { useState } from 'react';
-import { Search, Plus, Tag, Trash2, Star } from 'lucide-react';
-import { MOCK_MEMORIES } from '@/data/mock';
-import type { MemoryEntry } from '@/types';
+import { useState, useEffect } from 'react';
+import { Search, Plus, Tag, Trash2 } from 'lucide-react';
+import { Loading } from '@/components/ui/Loading';
+import { Error } from '@/components/ui/Error';
+import { memoryApi } from '@/api/memory';
+import type { MemoryResponse } from '@/api/types';
 
 const CATEGORY_STYLES: Record<
-  MemoryEntry['category'],
+  string,
   { label: string; color: string }
 > = {
   preference: { label: 'Preference', color: 'bg-accent-purple/20 text-accent-purple' },
@@ -13,28 +15,61 @@ const CATEGORY_STYLES: Record<
   instruction: { label: 'Instruction', color: 'bg-accent-amber/20 text-accent-amber' },
 };
 
-const IMPORTANCE_COLORS: Record<MemoryEntry['importance'], string> = {
-  low: 'text-sentinel-400',
-  medium: 'text-accent-amber',
-  high: 'text-accent-red',
-};
-
 export function MemoryPage() {
-  const [memories, setMemories] = useState(MOCK_MEMORIES);
+  const [memories, setMemories] = useState<MemoryResponse[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<MemoryEntry['category'] | 'all'>('all');
+  const [filter, setFilter] = useState<string>('all');
+
+  useEffect(() => {
+    loadMemories();
+  }, []);
+
+  const loadMemories = async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const response = await memoryApi.list({ limit: 100 });
+      setMemories(response.memories);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to load memories. Please try again.'
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleDelete = async (id: number) => {
+    try {
+      await memoryApi.delete(id);
+      setMemories((prev) => prev.filter((m) => m.id !== id));
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to delete memory. Please try again.'
+      );
+    }
+  };
 
   const filtered = memories.filter((mem) => {
     const matchesSearch =
-      mem.title.toLowerCase().includes(search.toLowerCase()) ||
       mem.content.toLowerCase().includes(search.toLowerCase());
-    const matchesFilter = filter === 'all' || mem.category === filter;
+    const matchesFilter = filter === 'all' || mem.memory_type === filter;
     return matchesSearch && matchesFilter;
   });
 
-  const handleDelete = (id: string) => {
-    setMemories((prev) => prev.filter((m) => m.id !== id));
-  };
+  if (isLoading) {
+    return <Loading message="Loading memories..." />;
+  }
+
+  if (error) {
+    return <Error message={error} onRetry={loadMemories} showRetry />;
+  }
 
   return (
     <div className="animate-fade-in space-y-6 p-6">
@@ -99,10 +134,13 @@ function MemoryCard({
   memory,
   onDelete,
 }: {
-  memory: MemoryEntry;
-  onDelete: (id: string) => void;
+  memory: MemoryResponse;
+  onDelete: (id: number) => void;
 }) {
-  const category = CATEGORY_STYLES[memory.category];
+  const category = CATEGORY_STYLES[memory.memory_type] || {
+    label: memory.memory_type,
+    color: 'bg-sentinel-700/30 text-sentinel-300',
+  };
 
   return (
     <div className="panel-hover group flex flex-col p-5">
@@ -111,7 +149,6 @@ function MemoryCard({
           <span className={`rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase ${category.color}`}>
             {category.label}
           </span>
-          <Star className={`h-3 w-3 ${IMPORTANCE_COLORS[memory.importance]}`} />
         </div>
         <button
           onClick={() => onDelete(memory.id)}
@@ -122,13 +159,12 @@ function MemoryCard({
         </button>
       </div>
 
-      <h4 className="mt-3 text-sm font-semibold text-sentinel-100">{memory.title}</h4>
-      <p className="mt-1.5 flex-1 text-xs leading-relaxed text-sentinel-400">
+      <p className="mt-3 flex-1 text-xs leading-relaxed text-sentinel-400">
         {memory.content}
       </p>
 
       <p className="mt-4 text-[10px] text-sentinel-500">
-        Added {new Date(memory.createdAt).toLocaleDateString()}
+        Added {new Date(memory.created_at).toLocaleDateString()}
       </p>
     </div>
   );
