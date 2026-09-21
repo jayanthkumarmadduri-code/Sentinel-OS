@@ -1,5 +1,6 @@
 import type { Message } from '@/types';
-import { Bot, User } from 'lucide-react';
+import { Bot, User, ChevronDown, ChevronUp, Wrench, Activity } from 'lucide-react';
+import { useState } from 'react';
 
 interface MessageBubbleProps {
   message: Message;
@@ -9,6 +10,7 @@ interface MessageBubbleProps {
 export function MessageBubble({ message, style }: MessageBubbleProps) {
   const isUser = message.role === 'user';
   const isSystem = message.role === 'system';
+  const [showMetadata, setShowMetadata] = useState(false);
 
   if (isSystem) {
     return (
@@ -19,6 +21,13 @@ export function MessageBubble({ message, style }: MessageBubbleProps) {
       </div>
     );
   }
+
+  const hasMetadata = message.metadata && (
+    message.metadata.intent ||
+    message.metadata.requires_tool ||
+    message.metadata.tool_name ||
+    message.metadata.status
+  );
 
   return (
     <div
@@ -45,16 +54,79 @@ export function MessageBubble({ message, style }: MessageBubbleProps) {
           <span className="text-[10px] text-sentinel-500">
             {formatTime(message.timestamp)}
           </span>
+          {message.state === 'thinking' && (
+            <span className="flex items-center gap-1 text-[10px] text-accent">
+              <Activity className="h-3 w-3 animate-spin" />
+              Thinking
+            </span>
+          )}
         </div>
+
         <div
           className={`rounded-xl px-4 py-3 text-sm leading-relaxed ${
             isUser
               ? 'bg-accent-purple/10 text-sentinel-100'
               : 'panel border-sentinel-600/30 text-sentinel-200'
-          }`}
+          } ${message.error ? 'border-accent-red/50' : ''}`}
         >
-          <MessageContent content={message.content} />
+          {message.error ? (
+            <div className="text-accent-red">
+              <p className="font-medium">Error</p>
+              <p className="mt-1 text-xs">{message.error}</p>
+            </div>
+          ) : (
+            <MessageContent content={message.content} />
+          )}
         </div>
+
+        {hasMetadata && !isUser && (
+          <div className="mt-2">
+            <button
+              onClick={() => setShowMetadata(!showMetadata)}
+              className="flex items-center gap-1 text-[10px] text-sentinel-400 hover:text-sentinel-300 transition-colors"
+              aria-label={showMetadata ? 'Hide metadata' : 'Show metadata'}
+            >
+              {showMetadata ? (
+                <ChevronUp className="h-3 w-3" />
+              ) : (
+                <ChevronDown className="h-3 w-3" />
+              )}
+              {message.metadata?.requires_tool ? (
+                <span className="flex items-center gap-1">
+                  <Wrench className="h-3 w-3" />
+                  Tool executed
+                </span>
+              ) : (
+                'Process details'
+              )}
+            </button>
+
+            {showMetadata && (
+              <div className="mt-2 rounded-lg bg-sentinel-800/50 p-3 text-[10px] space-y-1">
+                {message.metadata?.intent && (
+                  <div className="flex justify-between">
+                    <span className="text-sentinel-400">Intent:</span>
+                    <span className="text-sentinel-200">{message.metadata.intent}</span>
+                  </div>
+                )}
+                {message.metadata?.requires_tool && (
+                  <div className="flex justify-between">
+                    <span className="text-sentinel-400">Tool used:</span>
+                    <span className="text-sentinel-200">
+                      {message.metadata.tool_name || 'None'}
+                    </span>
+                  </div>
+                )}
+                {message.metadata?.status && (
+                  <div className="flex justify-between">
+                    <span className="text-sentinel-400">Status:</span>
+                    <span className="text-sentinel-200">{message.metadata.status}</span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

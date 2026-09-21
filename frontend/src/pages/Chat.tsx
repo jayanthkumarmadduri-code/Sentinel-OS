@@ -1,11 +1,18 @@
-import { useState } from 'react';
-import { Plus } from 'lucide-react';
+import { useState, useRef, useEffect } from 'react';
+import { Plus, Activity, Zap, Clock, CheckCircle, XCircle } from 'lucide-react';
 import { ChatWindow } from '@/components/chat/ChatWindow';
 import { InputBar } from '@/components/chat/InputBar';
 import { Loading } from '@/components/ui/Loading';
 import { Error } from '@/components/ui/Error';
 import { sentinelApi } from '@/api/sentinel';
-import type { Conversation, Message } from '@/types';
+import type { Conversation, Message, MessageState } from '@/types';
+
+const QUICK_COMMANDS = [
+  "What's my system status?",
+  "Remember that I prefer dark mode.",
+  "Convert 10 km to miles.",
+  "What can you do?",
+];
 
 export function ChatPage() {
   const [conversations, setConversations] = useState<Conversation[]>([
@@ -17,29 +24,72 @@ export function ChatPage() {
     },
   ]);
   const [activeId, setActiveId] = useState(conversations[0]?.id ?? '');
-  const [isTyping, setIsTyping] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [backendStatus, setBackendStatus] = useState<'online' | 'offline' | 'checking'>('checking');
+  const chatEndRef = useRef<HTMLDivElement>(null);
 
   const activeConversation = conversations.find((c) => c.id === activeId);
 
+  // Auto-scroll to bottom when new messages arrive
+  useEffect(() => {
+    if (chatEndRef.current) {
+      chatEndRef.current.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [activeConversation?.messages.length]);
+
+  // Check backend status
+  useEffect(() => {
+    const checkBackendStatus = async () => {
+      try {
+        const { online } = await sentinelApi.checkHealth();
+        setBackendStatus(online ? 'online' : 'offline');
+      } catch {
+        setBackendStatus('offline');
+      }
+    };
+
+    checkBackendStatus();
+    const interval = setInterval(checkBackendStatus, 30000); // Check every 30 seconds
+    return () => clearInterval(interval);
+  }, []);
+
   const handleSend = async (content: string) => {
+    if (isProcessing) return;
+
     setError(null);
+    const messageId = `msg-${Date.now()}`;
     const userMessage: Message = {
-      id: `msg-${Date.now()}`,
+      id: messageId,
       role: 'user',
       content,
       timestamp: new Date().toISOString(),
+      state: 'idle',
+    };
+
+    // Add placeholder thinking message
+    const thinkingMessageId = `msg-thinking-${Date.now()}`;
+    const thinkingMessage: Message = {
+      id: thinkingMessageId,
+      role: 'assistant',
+      content: '',
+      timestamp: new Date().toISOString(),
+      state: 'thinking',
     };
 
     setConversations((prev) =>
       prev.map((conv) =>
         conv.id === activeId
-          ? { ...conv, messages: [...conv.messages, userMessage], updatedAt: userMessage.timestamp }
+          ? {
+              ...conv,
+              messages: [...conv.messages, userMessage, thinkingMessage],
+              updatedAt: userMessage.timestamp
+            }
           : conv,
       ),
     );
 
-    setIsTyping(true);
+    setIsProcessing(true);
 
     try {
       const response = await sentinelApi.chat({ message: content });
@@ -49,6 +99,13 @@ export function ChatPage() {
         role: 'assistant',
         content: response.response,
         timestamp: new Date().toISOString(),
+        state: 'idle',
+        metadata: {
+          intent: response.intent,
+          requires_tool: response.requires_tool,
+          tool_name: response.tool_name,
+          status: response.status,
+        },
       };
 
       setConversations((prev) =>
@@ -56,21 +113,46 @@ export function ChatPage() {
           conv.id === activeId
             ? {
                 ...conv,
-                messages: [...conv.messages, assistantMessage],
+                messages: conv.messages.map(m => m.id === thinkingMessageId ? assistantMessage : m),
                 updatedAt: assistantMessage.timestamp,
               }
             : conv,
         ),
       );
     } catch (err) {
+      const errorMessage: Message = {
+        id: `msg-err-${Date.now()}`,
+        role: 'assistant',
+        content: '',
+        timestamp: new Date().toISOString(),
+        state: 'error',
+        error: err instanceof Error ? err.message : 'Failed to send message. Please try again.',
+      };
+
+      setConversations((prev) =>
+        prev.map((conv) =>
+          conv.id === activeId
+            ? {
+                ...conv,
+                messages: conv.messages.map(m => m.id === thinkingMessageId ? errorMessage : m),
+                updatedAt: errorMessage.timestamp,
+              }
+            : conv,
+        ),
+      );
+
       setError(
         err instanceof Error
           ? err.message
           : 'Failed to send message. Please try again.'
       );
     } finally {
-      setIsTyping(false);
+      setIsProcessing(false);
     }
+  };
+
+  const handleQuickCommand = (command: string) => {
+    handleSend(command);
   };
 
   const handleNewConversation = () => {
@@ -86,6 +168,11 @@ export function ChatPage() {
 
   const handleRetry = () => {
     setError(null);
+    // Retry last failed message if exists
+    const lastMessage = activeConversation?.messages[activeConversation.messages.length - 1];
+    if (lastMessage?.role === 'user') {
+      handleSend(lastMessage.content);
+    }
   };
 
   return (
@@ -95,7 +182,7 @@ export function ChatPage() {
           <span className="text-xs font-semibold uppercase tracking-wider text-sentinel-400">
             Conversations
           </span>
-          <button onClick={handleNewConversation} className="btn-ghost p-1.5" title="New chat">
+          <button onClick={handleNewConversation} className="btn-ghost p-1.5" title="New chat" aria-label="New conversation">
             <Plus className="h-4 w-4" />
           </button>
         </div>
@@ -110,6 +197,7 @@ export function ChatPage() {
                   ? 'bg-accent/5 border-l-2 border-l-accent'
                   : 'hover:bg-sentinel-800/30'
               }`}
+              aria-label={`Conversation: ${conv.title}`}
             >
               <p className="truncate text-sm font-medium text-sentinel-100">{conv.title}</p>
               <p className="mt-0.5 text-[10px] text-sentinel-500">
@@ -123,14 +211,80 @@ export function ChatPage() {
       <div className="flex min-w-0 flex-1 flex-col">
         {activeConversation ? (
           <>
-            <ChatWindow messages={activeConversation.messages} />
+            {/* Status Bar */}
+            <div className="flex items-center justify-between border-b border-sentinel-600/30 bg-sentinel-900/40 px-4 py-2">
+              <div className="flex items-center gap-2">
+                {backendStatus === 'online' && (
+                  <>
+                    <CheckCircle className="h-4 w-4 text-accent-green" />
+                    <span className="text-xs text-sentinel-400">Sentinel Online</span>
+                  </>
+                )}
+                {backendStatus === 'offline' && (
+                  <>
+                    <XCircle className="h-4 w-4 text-accent-red" />
+                    <span className="text-xs text-sentinel-400">Sentinel Offline</span>
+                  </>
+                )}
+                {backendStatus === 'checking' && (
+                  <>
+                    <Activity className="h-4 w-4 animate-spin text-sentinel-400" />
+                    <span className="text-xs text-sentinel-400">Checking...</span>
+                  </>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                {isProcessing && (
+                  <>
+                    <Activity className="h-4 w-4 animate-spin text-accent" />
+                    <span className="text-xs text-accent">Processing</span>
+                  </>
+                )}
+                {!isProcessing && (
+                  <>
+                    <Clock className="h-4 w-4 text-sentinel-500" />
+                    <span className="text-xs text-sentinel-500">Idle</span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Chat Window */}
+            <div className="flex-1 overflow-hidden">
+              <ChatWindow messages={activeConversation.messages} />
+              <div ref={chatEndRef} />
+            </div>
+
+            {/* Error State */}
             {error && (
               <div className="px-6 pb-2">
                 <Error message={error} onRetry={handleRetry} showRetry />
               </div>
             )}
-            {isTyping && <TypingIndicator />}
-            <InputBar onSend={handleSend} disabled={isTyping} />
+
+            {/* Quick Commands */}
+            {!isProcessing && activeConversation.messages.length === 0 && (
+              <div className="px-6 pb-4">
+                <div className="panel p-4">
+                  <p className="mb-3 text-xs font-medium text-sentinel-300">Quick Commands</p>
+                  <div className="flex flex-wrap gap-2">
+                    {QUICK_COMMANDS.map((cmd) => (
+                      <button
+                        key={cmd}
+                        onClick={() => handleQuickCommand(cmd)}
+                        className="rounded-lg px-3 py-1.5 text-xs text-sentinel-300 transition-colors hover:bg-sentinel-700/50 hover:text-sentinel-100"
+                        aria-label={`Send command: ${cmd}`}
+                      >
+                        {cmd}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Input Bar */}
+            <InputBar onSend={handleSend} disabled={isProcessing || backendStatus === 'offline'} />
           </>
         ) : (
           <div className="flex flex-1 items-center justify-center text-sentinel-400">
@@ -138,23 +292,6 @@ export function ChatPage() {
           </div>
         )}
       </div>
-    </div>
-  );
-}
-
-function TypingIndicator() {
-  return (
-    <div className="flex items-center gap-2 px-6 pb-2">
-      <div className="flex gap-1">
-        {[0, 1, 2].map((i) => (
-          <span
-            key={i}
-            className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent"
-            style={{ animationDelay: `${i * 200}ms` }}
-          />
-        ))}
-      </div>
-      <span className="text-xs text-sentinel-400">Sentinel is thinking...</span>
     </div>
   );
 }

@@ -1,10 +1,22 @@
 export type MessageRole = 'user' | 'assistant' | 'system';
 
+export type MessageState = 'idle' | 'sending' | 'thinking' | 'responding' | 'error';
+
+export interface MessageMetadata {
+  intent?: string;
+  requires_tool?: boolean;
+  tool_name?: string | null;
+  status?: string;
+}
+
 export interface Message {
   id: string;
   role: MessageRole;
   content: string;
   timestamp: string;
+  state?: MessageState;
+  metadata?: MessageMetadata;
+  error?: string;
 }
 
 export interface Conversation {

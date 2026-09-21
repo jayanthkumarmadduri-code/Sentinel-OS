@@ -5,11 +5,12 @@ import {
   Brain,
   Settings,
   Shield,
+  Terminal,
 } from 'lucide-react';
 
 const NAV_ITEMS = [
   { path: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { path: '/chat', label: 'Chat', icon: MessageSquare, end: false },
+  { path: '/chat', label: 'Command', icon: Terminal, end: false },
   { path: '/memory', label: 'Memory', icon: Brain, end: false },
   { path: '/settings', label: 'Settings', icon: Settings, end: false },
 ];
