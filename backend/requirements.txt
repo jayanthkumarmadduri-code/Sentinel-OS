@@ -1,0 +1,17 @@
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+sqlalchemy>=2.0.36
+pydantic>=2.10.0
+pydantic-settings>=2.6.0
+python-dotenv>=1.0.1
+PyJWT>=2.9.0
+openai>=1.57.0
+python-multipart>=0.0.9
+
+# Optional local microphone/default-speaker adapters (Phase 8C)
+sounddevice>=0.5.1
+soundfile>=0.12.1
+
+# Development & testing
+pytest>=8.3.0
+httpx>=0.28.0
