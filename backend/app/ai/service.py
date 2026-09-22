@@ -7,7 +7,7 @@ from app.ai.base import (
     ProviderConfigurationError,
     ProviderRequestError,
 )
-from app.ai.providers import MockAIProvider, OpenAIProvider
+from app.ai.providers import MockAIProvider, OpenAIProvider, OllamaProvider
 from app.core.config import Settings, get_settings
 from app.core.logging import get_logger
 
@@ -37,6 +37,12 @@ def _build_provider(settings: Settings) -> AIProvider:
     provider_name = settings.AI_PROVIDER.strip().lower()
     if provider_name == "mock":
         return MockAIProvider(model_name=settings.AI_MODEL)
+    if provider_name == "ollama":
+        return OllamaProvider(
+            api_key=settings.AI_API_KEY or "",
+            model_name=settings.AI_MODEL,
+            reasoning_effort=settings.AI_REASONING_EFFORT,
+        )
     if provider_name == "openai":
         if not settings.AI_API_KEY:
             raise ProviderConfigurationError(

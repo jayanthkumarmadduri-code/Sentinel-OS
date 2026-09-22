@@ -1,16 +1,20 @@
 import { useState, useRef, type KeyboardEvent, useEffect } from 'react';
-import { Send, Paperclip, Mic, Terminal } from 'lucide-react';
+import { Send, Paperclip, Mic, Terminal, Volume2, VolumeX } from 'lucide-react';
 
 interface InputBarProps {
   onSend: (message: string) => void;
   disabled?: boolean;
   placeholder?: string;
+  voiceEnabled: boolean;
+  onToggleVoice: () => void;
 }
 
 export function InputBar({
   onSend,
   disabled = false,
   placeholder = 'Command Sentinel...',
+  voiceEnabled,
+  onToggleVoice,
 }: InputBarProps) {
   const [value, setValue] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -73,6 +77,21 @@ export function InputBar({
           aria-label="Voice input"
         >
           <Mic className="h-4 w-4" />
+        </button>
+
+        <button
+          onClick={onToggleVoice}
+          className={`btn-ghost shrink-0 p-2 transition-colors ${
+            voiceEnabled ? 'text-accent' : 'text-sentinel-500'
+          }`}
+          title="Toggle Voice Presence"
+          aria-label="Toggle voice presence"
+        >
+          {voiceEnabled ? (
+            <Volume2 className="h-4 w-4" />
+          ) : (
+            <VolumeX className="h-4 w-4" />
+          )}
         </button>
 
         <button

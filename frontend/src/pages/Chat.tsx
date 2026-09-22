@@ -1,10 +1,12 @@
 import { useState, useRef, useEffect } from 'react';
-import { Plus, Activity, Zap, Clock, CheckCircle, XCircle } from 'lucide-react';
+import { Plus, Activity, Zap, Clock, CheckCircle, XCircle, Volume2, VolumeX, Square } from 'lucide-react';
 import { ChatWindow } from '@/components/chat/ChatWindow';
 import { InputBar } from '@/components/chat/InputBar';
 import { Loading } from '@/components/ui/Loading';
 import { Error } from '@/components/ui/Error';
 import { sentinelApi } from '@/api/sentinel';
+import { voiceApi } from '@/api/voice';
+import { useVoicePlayback } from '@/hooks/useVoicePlayback';
 import type { Conversation, Message, MessageState } from '@/types';
 
 const QUICK_COMMANDS = [
@@ -27,7 +29,15 @@ export function ChatPage() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [backendStatus, setBackendStatus] = useState<'online' | 'offline' | 'checking'>('checking');
+  const [voiceEnabled, setVoiceEnabled] = useState(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('sentinel-voice-enabled') === 'true';
+    }
+    return false;
+  });
+  const [voiceState, setVoiceState] = useState<'IDLE' | 'SPEAKING' | 'ERROR'>('IDLE');
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const { play, stop } = useVoicePlayback();
 
   const activeConversation = conversations.find((c) => c.id === activeId);
 
@@ -37,6 +47,10 @@ export function ChatPage() {
       chatEndRef.current.scrollIntoView({ behavior: 'smooth' });
     }
   }, [activeConversation?.messages.length]);
+
+  useEffect(() => {
+    localStorage.setItem('sentinel-voice-enabled', String(voiceEnabled));
+  }, [voiceEnabled]);
 
   // Check backend status
   useEffect(() => {
@@ -246,6 +260,29 @@ export function ChatPage() {
                     <span className="text-xs text-sentinel-500">Idle</span>
                   </>
                 )}
+                {voiceState === 'SPEAKING' && (
+                  <>
+                    <div className="flex items-center gap-1 ml-2">
+                      <div className="flex gap-0.5">
+                        <div className="h-3 w-0.5 bg-accent animate-bounce" style={{ animationDuration: '0.6s' }} />
+                        <div className="h-3 w-0.5 bg-accent animate-bounce" style={{ animationDuration: '0.8s' }} />
+                        <div className="h-3 w-0.5 bg-accent animate-bounce" style={{ animationDuration: '0.4s' }} />
+                      </div>
+                      <span className="text-xs text-accent font-medium">Sentinel Speaking...</span>
+                    </div>
+                    <button
+                      onClick={stop}
+                      className="btn-ghost p-1 ml-2 hover:text-accent-red transition-colors"
+                      title="Stop audio"
+                      aria-label="Stop audio"
+                    >
+                      <Square className="h-3 w-3 fill-current" />
+                    </button>
+                  </>
+                )}
+                {voiceState === 'ERROR' && (
+                  <span className="text-xs text-accent-red ml-2">Voice playback unavailable</span>
+                )}
               </div>
             </div>
 
@@ -284,7 +321,12 @@ export function ChatPage() {
             )}
 
             {/* Input Bar */}
-            <InputBar onSend={handleSend} disabled={isProcessing || backendStatus === 'offline'} />
+            <InputBar
+              onSend={handleSend}
+              disabled={isProcessing || backendStatus === 'offline'}
+              voiceEnabled={voiceEnabled}
+              onToggleVoice={() => setVoiceEnabled(!voiceEnabled)}
+            />
           </>
         ) : (
           <div className="flex flex-1 items-center justify-center text-sentinel-400">

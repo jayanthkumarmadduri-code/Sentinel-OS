@@ -23,9 +23,9 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     API_PREFIX: str = "/api/v1"
 
-    AI_PROVIDER: str = "mock"
+    AI_PROVIDER: str = "ollama"
     AI_API_KEY: str | None = None
-    AI_MODEL: str = "sentinel-mock-v1"
+    AI_MODEL: str = "gemma:31b"
     AI_REASONING_EFFORT: str | None = None
 
     # OpenAI API key (shared for AI and voice providers)
