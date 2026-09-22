@@ -83,35 +83,46 @@ export function SentinelHUD({
 
   return (
     <div className="fixed right-4 top-24 flex flex-col gap-3 w-64 z-50 pointer-events-none">
-      <div className="flex flex-col gap-3 pointer-events-auto">
-        <VisionHUD
-          status={currentVisionStatus}
-          observation={currentVisionObservation}
-          provider={visionMetadata?.provider}
-          model={visionMetadata?.model}
-          error={visionError}
-        />
+      <div className="flex flex-col gap-3 pointer-events-auto relative">
+        {/* Scanline Effect */}
+        <div className="absolute inset-0 pointer-events-none z-10 overflow-hidden rounded-xl">
+          <div className="w-full h-[2px] bg-accent/10 animate-scanline" />
+        </div>
 
-        <ComputerHUD
-          enabled={computerState?.enabled ?? false}
-          status={computerStatus}
-          currentAction={computerAction}
-          lastResult={{ success: false, error: computerError ?? undefined }}
-          onConfirm={handleComputerConfirm}
-        />
+        <div className="animate-slide-in" style={{ animationDelay: '0ms' }}>
+          <VisionHUD
+            status={currentVisionStatus}
+            observation={currentVisionObservation}
+            provider={visionMetadata?.provider}
+            model={visionMetadata?.model}
+            error={visionError}
+          />
+        </div>
+
+        <div className="animate-slide-in" style={{ animationDelay: '100ms' }}>
+          <ComputerHUD
+            enabled={computerState?.enabled ?? false}
+            status={computerStatus}
+            currentAction={computerAction}
+            lastResult={{ success: false, error: computerError ?? undefined }}
+            onConfirm={handleComputerConfirm}
+          />
+        </div>
 
         {workflowData && (
-          <WorkflowHUD
-            workflowId={activeWorkflowId || ''}
-            status={workflowData.status}
-            currentStepIndex={workflowData.current_step_index}
-            totalSteps={workflowData.steps.length}
-            currentStepDescription={workflowData.steps[workflowData.current_step_index]?.description}
-            requiresConfirmation={workflowData.steps[workflowData.current_step_index]?.requires_confirmation}
-            currentStepId={workflowData.steps[workflowData.current_step_index]?.step_id}
-            onConfirm={(stepId) => onWorkflowConfirm(activeWorkflowId!, stepId)}
-            error={workflowData.failure_reason}
-          />
+          <div className="animate-slide-in" style={{ animationDelay: '200ms' }}>
+            <WorkflowHUD
+              workflowId={activeWorkflowId || ''}
+              status={workflowData.status}
+              currentStepIndex={workflowData.current_step_index}
+              totalSteps={workflowData.steps.length}
+              currentStepDescription={workflowData.steps[workflowData.current_step_index]?.description}
+              requiresConfirmation={workflowData.steps[workflowData.current_step_index]?.requires_confirmation}
+              currentStepId={workflowData.steps[workflowData.current_step_index]?.step_id}
+              onConfirm={(stepId) => onWorkflowConfirm(activeWorkflowId!, stepId)}
+              error={workflowData.failure_reason}
+            />
+          </div>
         )}
       </div>
     </div>

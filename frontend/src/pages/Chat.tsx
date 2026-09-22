@@ -3,7 +3,7 @@ import { Plus, Activity, Zap, Clock, CheckCircle, XCircle, Volume2, VolumeX, Squ
 import { ChatWindow } from '@/components/chat/ChatWindow';
 import { InputBar } from '@/components/chat/InputBar';
 import { Loading } from '@/components/ui/Loading';
-import { Error } from '@/components/ui/Error';
+import { Error as ErrorState } from '@/components/ui/Error';
 import { SentinelOrb, type OrbState } from '@/components/chat/SentinelOrb';
 import { SentinelHUD } from '@/components/hud/SentinelHUD';
 import { sentinelApi } from '@/api/sentinel';
@@ -45,6 +45,7 @@ export function ChatPage() {
   const [visionMetadata, setVisionMetadata] = useState<{ provider: string; model: string } | null>(null);
   const [visionError, setVisionError] = useState<string | null>(null);
   const [voiceState, setVoiceState] = useState<'IDLE' | 'SPEAKING' | 'ERROR'>('IDLE');
+  const prefersReducedMotion = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const chatEndRef = useRef<HTMLDivElement>(null);
   const { play, stop } = useVoicePlayback();
 
@@ -143,13 +144,16 @@ export function ChatPage() {
         ),
       );
     } catch (err) {
+      const errorText = err instanceof Error
+        ? err.message
+        : 'Failed to send message. Please try again.';
       const errorMessage: Message = {
         id: `msg-err-${Date.now()}`,
         role: 'assistant',
         content: '',
         timestamp: new Date().toISOString(),
         state: 'error',
-        error: err instanceof Error ? err.message : 'Failed to send message. Please try again.',
+        error: errorText,
       };
 
       setConversations((prev) =>
@@ -164,11 +168,7 @@ export function ChatPage() {
         ),
       );
 
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Failed to send message. Please try again.'
-      );
+      setError(errorText);
     } finally {
       setIsProcessing(false);
     }
@@ -211,9 +211,26 @@ export function ChatPage() {
     return 'IDLE';
   };
 
+  useEffect(() => {
+    const state = getOrbState();
+    const root = document.documentElement;
+
+    const stateColors: Record<OrbState, { glow: string; ambient: string }> = {
+      IDLE: { glow: 'rgba(0, 212, 255, 0.4)', ambient: 'rgba(0, 212, 255, 0.05)' },
+      THINKING: { glow: 'rgba(0, 212, 255, 0.7)', ambient: 'rgba(0, 212, 255, 0.08)' },
+      RESPONDING: { glow: 'rgba(0, 212, 255, 0.9)', ambient: 'rgba(0, 212, 255, 0.1)' },
+      SPEAKING: { glow: 'rgba(0, 212, 255, 0.6)', ambient: 'rgba(0, 212, 255, 0.07)' },
+      ERROR: { glow: 'rgba(239, 68, 68, 0.6)', ambient: 'rgba(239, 68, 68, 0.08)' },
+    };
+
+    const config = stateColors[state];
+    root.style.setProperty('--sentinel-glow-color', config.glow);
+    root.style.setProperty('--sentinel-ambient-color', config.ambient);
+  }, [isProcessing, error, voiceState, activeConversation]);
+
   const handleWorkflowConfirm = async (workflowId: string, stepId: string) => {
     try {
-      await workflowsApi.confirmStep(workflowId, { step_id: stepId, confirmation_granted: true });
+      await workflowsApi.confirmStep(workflowId, { step_id: stepId });
       await workflowsApi.resume(workflowId);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Confirmation failed');
@@ -229,8 +246,27 @@ export function ChatPage() {
   };
 
   return (
-    <div className="flex h-full">
-      <aside className="flex w-64 shrink-0 flex-col border-r border-sentinel-600/30 bg-sentinel-900/30">
+    <div className="flex h-full relative overflow-hidden">
+      {/* Ambient Background */}
+      <div
+        className={`fixed inset-0 pointer-events-none transition-colors duration-1000 ${
+          prefersReducedMotion ? '' : 'animate-ambient-pulse'
+        }`}
+        style={{
+          background: `radial-gradient(circle at 50% 40%, var(--sentinel-ambient-color) 0%, transparent 70%)`,
+          zIndex: -1
+        }}
+      />
+      <div
+        className="fixed inset-0 pointer-events-none transition-colors duration-1000"
+        style={{
+          background: `radial-gradient(circle at 20% 80%, var(--sentinel-ambient-color) 0%, transparent 50%)`,
+          opacity: 0.5,
+          zIndex: -1
+        }}
+      />
+
+      <aside className="flex w-64 shrink-0 flex-col border-r border-sentinel-600/30 bg-sentinel-900/30 z-10">
         <div className="flex items-center justify-between border-b border-sentinel-600/30 px-4 py-3">
           <span className="text-xs font-semibold uppercase tracking-wider text-sentinel-400">
             Conversations
@@ -282,15 +318,16 @@ export function ChatPage() {
             {/* Status Bar */}
             <div className="flex items-center justify-between border-b border-sentinel-600/30 bg-sentinel-900/40 px-4 py-2">
               <div className="flex items-center gap-2">
+                <span className="text-[9px] font-mono text-sentinel-600 mr-2">SYS_VER: 1.0.0</span>
                 {backendStatus === 'online' && (
                   <>
-                    <CheckCircle className="h-4 w-4 text-accent-green" />
+                    <div className="h-1.5 w-1.5 rounded-full bg-accent-green animate-pulse" />
                     <span className="text-xs text-sentinel-400">Sentinel Online</span>
                   </>
                 )}
                 {backendStatus === 'offline' && (
                   <>
-                    <XCircle className="h-4 w-4 text-accent-red" />
+                    <div className="h-1.5 w-1.5 rounded-full bg-accent-red animate-pulse" />
                     <span className="text-xs text-sentinel-400">Sentinel Offline</span>
                   </>
                 )}
@@ -302,6 +339,7 @@ export function ChatPage() {
                 )}
               </div>
               <div className="flex items-center gap-2">
+                <span className="text-[9px] font-mono text-sentinel-600 mr-2">SEC_LVL: ALPHA</span>
                 {isProcessing && (
                   <>
                     <Activity className="h-4 w-4 animate-spin text-accent" />
@@ -310,7 +348,7 @@ export function ChatPage() {
                 )}
                 {!isProcessing && (
                   <>
-                    <Clock className="h-4 w-4 text-sentinel-500" />
+                    <div className="h-1.5 w-1.5 rounded-full bg-sentinel-600 animate-pulse" />
                     <span className="text-xs text-sentinel-500">Idle</span>
                   </>
                 )}
@@ -349,7 +387,7 @@ export function ChatPage() {
             {/* Error State */}
             {error && (
               <div className="px-6 pb-2">
-                <Error message={error} onRetry={handleRetry} showRetry />
+                <ErrorState message={error} onRetry={handleRetry} showRetry />
               </div>
             )}
 

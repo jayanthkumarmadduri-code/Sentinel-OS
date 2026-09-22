@@ -44,8 +44,8 @@ export function InputBar({
   };
 
   return (
-    <div className="border-t border-sentinel-600/30 bg-sentinel-900/40 px-6 py-4">
-      <div className="panel flex items-end gap-2 rounded-xl p-2">
+    <div className="border-t border-sentinel-600/30 bg-sentinel-900/40 px-6 py-4 transition-colors duration-1000">
+      <div className="panel flex items-end gap-2 rounded-xl p-2 transition-all duration-300 focus-within:ring-1 focus-within:ring-accent/30 focus-within:shadow-[0_0_15px_rgba(0,212,255,0.1)]">
         <button
           className="btn-ghost shrink-0 p-2 opacity-50 cursor-not-allowed"
           title="Attach file (coming soon)"
@@ -97,7 +97,7 @@ export function InputBar({
         <button
           onClick={handleSend}
           disabled={!value.trim() || disabled}
-          className="btn-primary flex shrink-0 items-center gap-1.5 px-3 py-2 disabled:cursor-not-allowed disabled:opacity-40"
+          className="btn-primary flex shrink-0 items-center gap-1.5 px-3 py-2 disabled:cursor-not-allowed disabled:opacity-40 transition-transform active:scale-95"
           aria-label="Send command"
         >
           <Send className="h-3.5 w-3.5" />

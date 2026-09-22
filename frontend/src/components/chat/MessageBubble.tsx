@@ -35,8 +35,8 @@ export function MessageBubble({ message, style }: MessageBubbleProps) {
       style={style}
     >
       <div
-        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
-          isUser ? 'bg-accent-purple/20' : 'bg-accent/10'
+        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-all duration-300 ${
+          isUser ? 'bg-accent-purple/20 shadow-glow-purple' : 'bg-accent/10 shadow-glow-cyan'
         }`}
       >
         {isUser ? (
@@ -51,7 +51,7 @@ export function MessageBubble({ message, style }: MessageBubbleProps) {
           <span className="text-xs font-medium text-sentinel-300">
             {isUser ? 'You' : 'Sentinel'}
           </span>
-          <span className="text-[10px] text-sentinel-500">
+          <span className="font-mono text-[10px] text-sentinel-500 opacity-60">
             {formatTime(message.timestamp)}
           </span>
           {message.state === 'thinking' && (
@@ -65,7 +65,7 @@ export function MessageBubble({ message, style }: MessageBubbleProps) {
         <div
           className={`rounded-xl px-4 py-3 text-sm leading-relaxed ${
             isUser
-              ? 'bg-accent-purple/10 text-sentinel-100'
+              ? 'bg-accent-purple/10 text-sentinel-100 border border-accent-purple/20'
               : 'panel border-sentinel-600/30 text-sentinel-200'
           } ${message.error ? 'border-accent-red/50' : ''}`}
         >
@@ -83,7 +83,7 @@ export function MessageBubble({ message, style }: MessageBubbleProps) {
           <div className="mt-2">
             <button
               onClick={() => setShowMetadata(!showMetadata)}
-              className="flex items-center gap-1 text-[10px] text-sentinel-400 hover:text-sentinel-300 transition-colors"
+              className="flex items-center gap-1 text-[10px] font-mono text-sentinel-400 hover:text-sentinel-300 transition-colors"
               aria-label={showMetadata ? 'Hide metadata' : 'Show metadata'}
             >
               {showMetadata ? (
@@ -94,32 +94,32 @@ export function MessageBubble({ message, style }: MessageBubbleProps) {
               {message.metadata?.requires_tool ? (
                 <span className="flex items-center gap-1">
                   <Wrench className="h-3 w-3" />
-                  Tool executed
+                  TOOL_EXECUTED
                 </span>
               ) : (
-                'Process details'
+                'PROCESS_DETAILS'
               )}
             </button>
 
             {showMetadata && (
-              <div className="mt-2 rounded-lg bg-sentinel-800/50 p-3 text-[10px] space-y-1">
+              <div className="mt-2 rounded-lg bg-sentinel-800/50 p-3 text-[10px] font-mono space-y-1 border border-sentinel-600/20">
                 {message.metadata?.intent && (
-                  <div className="flex justify-between">
-                    <span className="text-sentinel-400">Intent:</span>
+                  <div className="flex justify-between gap-4">
+                    <span className="text-sentinel-400">INTENT:</span>
                     <span className="text-sentinel-200">{message.metadata.intent}</span>
                   </div>
                 )}
                 {message.metadata?.requires_tool && (
-                  <div className="flex justify-between">
-                    <span className="text-sentinel-400">Tool used:</span>
+                  <div className="flex justify-between gap-4">
+                    <span className="text-sentinel-400">TOOL:</span>
                     <span className="text-sentinel-200">
                       {message.metadata.tool_name || 'None'}
                     </span>
                   </div>
                 )}
                 {message.metadata?.status && (
-                  <div className="flex justify-between">
-                    <span className="text-sentinel-400">Status:</span>
+                  <div className="flex justify-between gap-4">
+                    <span className="text-sentinel-400">STATUS:</span>
                     <span className="text-sentinel-200">{message.metadata.status}</span>
                   </div>
                 )}
@@ -142,7 +142,7 @@ function MessageContent({ content }: { content: string }) {
           return (
             <div key={i} className="flex gap-2 pl-1">
               <span className="text-accent">•</span>
-              <span>{line.slice(2)}</span>
+              <span className="text-sentinel-200">{line.slice(2)}</span>
             </div>
           );
         }
@@ -154,7 +154,7 @@ function MessageContent({ content }: { content: string }) {
           );
         }
         if (line.trim() === '') return <br key={i} />;
-        return <p key={i}>{line}</p>;
+        return <p className="text-sentinel-200">{line}</p>;
       })}
     </div>
   );
@@ -164,5 +164,6 @@ function formatTime(timestamp: string): string {
   return new Date(timestamp).toLocaleTimeString([], {
     hour: '2-digit',
     minute: '2-digit',
+    hour12: false,
   });
 }

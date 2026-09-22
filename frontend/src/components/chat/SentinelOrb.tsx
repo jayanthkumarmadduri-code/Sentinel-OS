@@ -73,6 +73,11 @@ export function SentinelOrb({ state, voiceEnabled, className = '' }: SentinelOrb
           0%, 100% { opacity: 0.7; }
           50% { opacity: 0.4; }
         }
+        @keyframes drift {
+          0%, 100% { transform: translate(0, 0); }
+          25% { transform: translate(2px, -2px); }
+          75% { transform: translate(-2px, 2px); }
+        }
         .reduced-motion * {
           animation: none !important;
           transition: none !important;
@@ -82,10 +87,19 @@ export function SentinelOrb({ state, voiceEnabled, className = '' }: SentinelOrb
       <div
         className={`relative w-24 h-24 rounded-full transition-all duration-700 ${prefersReducedMotion ? 'reduced-motion' : ''}`}
         style={{
-          boxShadow: `0 0 40px 10px ${config.glow}`,
+          boxShadow: `0 0 20px 2px ${config.glow}, 0 0 60px 10px ${config.glow}`,
           backgroundColor: config.color,
         }}
       >
+        {/* Outer Atmospheric Ring */}
+        <div
+          className="absolute -inset-4 rounded-full border border-sentinel-500/10 transition-opacity duration-1000"
+          style={{
+            animation: prefersReducedMotion ? 'none' : 'drift 10s ease-in-out infinite',
+            opacity: state === 'IDLE' ? 0.3 : 0.6
+          }}
+        />
+
         {/* Inner Core */}
         <div
           className="absolute inset-2 rounded-full bg-white/20 blur-sm"
@@ -119,6 +133,22 @@ export function SentinelOrb({ state, voiceEnabled, className = '' }: SentinelOrb
               transformOrigin: 'center'
             }}
           />
+          {/* Thinking Dots */}
+          {state === 'THINKING' && (
+            <g className="text-accent opacity-50">
+              {[0, 120, 240].map((deg, i) => (
+                <circle
+                  key={i}
+                  cx={50 + 40 * Math.cos(deg * Math.PI / 180)}
+                  cy={50 + 40 * Math.sin(deg * Math.PI / 180)}
+                  r="1"
+                  style={{
+                    animation: `orb-rotate ${2 + i * 0.5}s linear infinite`
+                  }}
+                />
+              ))}
+            </g>
+          )}
         </svg>
 
         {/* Center Point */}
