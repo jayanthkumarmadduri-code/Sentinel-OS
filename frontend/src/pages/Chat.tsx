@@ -5,8 +5,11 @@ import { InputBar } from '@/components/chat/InputBar';
 import { Loading } from '@/components/ui/Loading';
 import { Error } from '@/components/ui/Error';
 import { SentinelOrb, type OrbState } from '@/components/chat/SentinelOrb';
+import { SentinelHUD } from '@/components/hud/SentinelHUD';
 import { sentinelApi } from '@/api/sentinel';
 import { voiceApi } from '@/api/voice';
+import { workflowsApi } from '@/api/workflows';
+import { computerApi } from '@/api/computer';
 import { useVoicePlayback } from '@/hooks/useVoicePlayback';
 import type { Conversation, Message, MessageState } from '@/types';
 
@@ -36,6 +39,11 @@ export function ChatPage() {
     }
     return false;
   });
+  const [activeWorkflowId, setActiveWorkflowId] = useState<string | null>(null);
+  const [visionObservation, setVisionObservation] = useState<string | null>(null);
+  const [visionStatus, setVisionStatus] = useState<'idle' | 'analyzing' | 'success' | 'error'>('idle');
+  const [visionMetadata, setVisionMetadata] = useState<{ provider: string; model: string } | null>(null);
+  const [visionError, setVisionError] = useState<string | null>(null);
   const [voiceState, setVoiceState] = useState<'IDLE' | 'SPEAKING' | 'ERROR'>('IDLE');
   const chatEndRef = useRef<HTMLDivElement>(null);
   const { play, stop } = useVoicePlayback();
@@ -203,6 +211,23 @@ export function ChatPage() {
     return 'IDLE';
   };
 
+  const handleWorkflowConfirm = async (workflowId: string, stepId: string) => {
+    try {
+      await workflowsApi.confirmStep(workflowId, { step_id: stepId, confirmation_granted: true });
+      await workflowsApi.resume(workflowId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Confirmation failed');
+    }
+  };
+
+  const handleComputerConfirm = async (action: any) => {
+    try {
+      await computerApi.executeAction(action, true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Action failed');
+    }
+  };
+
   return (
     <div className="flex h-full">
       <aside className="flex w-64 shrink-0 flex-col border-r border-sentinel-600/30 bg-sentinel-900/30">
@@ -245,6 +270,15 @@ export function ChatPage() {
                 voiceEnabled={voiceEnabled}
               />
             </div>
+            <SentinelHUD
+              activeWorkflowId={activeWorkflowId}
+              onWorkflowConfirm={handleWorkflowConfirm}
+              onComputerConfirm={handleComputerConfirm}
+              currentVisionObservation={visionObservation ?? undefined}
+              currentVisionStatus={visionStatus}
+              visionMetadata={visionMetadata ?? undefined}
+              visionError={visionError ?? undefined}
+            />
             {/* Status Bar */}
             <div className="flex items-center justify-between border-b border-sentinel-600/30 bg-sentinel-900/40 px-4 py-2">
               <div className="flex items-center gap-2">
