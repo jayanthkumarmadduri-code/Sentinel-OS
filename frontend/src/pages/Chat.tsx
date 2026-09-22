@@ -4,6 +4,7 @@ import { ChatWindow } from '@/components/chat/ChatWindow';
 import { InputBar } from '@/components/chat/InputBar';
 import { Loading } from '@/components/ui/Loading';
 import { Error } from '@/components/ui/Error';
+import { SentinelOrb, type OrbState } from '@/components/chat/SentinelOrb';
 import { sentinelApi } from '@/api/sentinel';
 import { voiceApi } from '@/api/voice';
 import { useVoicePlayback } from '@/hooks/useVoicePlayback';
@@ -189,6 +190,19 @@ export function ChatPage() {
     }
   };
 
+  const getOrbState = (): OrbState => {
+    if (error || voiceState === 'ERROR') return 'ERROR';
+    if (voiceState === 'SPEAKING') return 'SPEAKING';
+    if (isProcessing) {
+      const lastMessage = activeConversation?.messages[activeConversation.messages.length - 1];
+      if (lastMessage?.role === 'assistant' && lastMessage.content && lastMessage.content.length > 0) {
+        return 'RESPONDING';
+      }
+      return 'THINKING';
+    }
+    return 'IDLE';
+  };
+
   return (
     <div className="flex h-full">
       <aside className="flex w-64 shrink-0 flex-col border-r border-sentinel-600/30 bg-sentinel-900/30">
@@ -225,6 +239,12 @@ export function ChatPage() {
       <div className="flex min-w-0 flex-1 flex-col">
         {activeConversation ? (
           <>
+            <div className="flex flex-col items-center justify-center py-8">
+              <SentinelOrb
+                state={getOrbState()}
+                voiceEnabled={voiceEnabled}
+              />
+            </div>
             {/* Status Bar */}
             <div className="flex items-center justify-between border-b border-sentinel-600/30 bg-sentinel-900/40 px-4 py-2">
               <div className="flex items-center gap-2">
