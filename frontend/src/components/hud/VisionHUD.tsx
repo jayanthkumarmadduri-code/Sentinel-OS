@@ -1,4 +1,3 @@
-import React from 'react';
 
 export interface VisionHUDProps {
   status: 'idle' | 'analyzing' | 'success' | 'error';

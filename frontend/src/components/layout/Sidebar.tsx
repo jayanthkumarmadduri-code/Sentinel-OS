@@ -1,7 +1,6 @@
 import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
-  MessageSquare,
   Brain,
   Settings,
   Shield,

@@ -11,7 +11,7 @@ const PAGE_TITLES: Record<string, string> = {
 
 export function Header() {
   const { pathname } = useLocation();
-  const { logout, currentUser } = useAuth();
+  const { logout } = useAuth();
   const title = PAGE_TITLES[pathname] ?? 'SentinelOS';
 
   const handleLogout = () => {

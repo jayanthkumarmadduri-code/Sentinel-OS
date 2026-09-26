@@ -6,7 +6,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { authApi } from '@/api/auth';
 import type { CurrentUserResponse } from '@/api/types';
-import { initializeApiClient, getApiClient } from '@/api/client';
+import { initializeApiClient } from '@/api/client';
 
 interface AuthContextType {
   isAuthenticated: boolean;

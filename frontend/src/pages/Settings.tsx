@@ -90,7 +90,9 @@ export function SettingsPage() {
                 </option>
               ))}
             </select>
-            <Info className="h-4 w-4 text-sentinel-500" title="Configured in backend .env file" />
+            <span title="Configured in backend .env file">
+              <Info className="h-4 w-4 text-sentinel-500" aria-label="Configured in backend .env file" />
+            </span>
           </div>
         </SettingRow>
 

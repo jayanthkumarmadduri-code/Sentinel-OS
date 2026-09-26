@@ -5,6 +5,10 @@ import { Error } from '@/components/ui/Error';
 import { memoryApi } from '@/api/memory';
 import type { MemoryResponse } from '@/api/types';
 
+function isError(error: unknown): error is Error {
+  return error instanceof Error;
+}
+
 const CATEGORY_STYLES: Record<
   string,
   { label: string; color: string }
@@ -33,11 +37,8 @@ export function MemoryPage() {
       const response = await memoryApi.list({ limit: 100 });
       setMemories(response.memories);
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Failed to load memories. Please try again.'
-      );
+      const errorMessage = isError(err) ? err.message : 'Failed to load memories. Please try again.';
+      setError(errorMessage);
     } finally {
       setIsLoading(false);
     }
@@ -48,11 +49,8 @@ export function MemoryPage() {
       await memoryApi.delete(id);
       setMemories((prev) => prev.filter((m) => m.id !== id));
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Failed to delete memory. Please try again.'
-      );
+      const errorMessage = isError(err) ? err.message : 'Failed to delete memory. Please try again.';
+      setError(errorMessage);
     }
   };
 

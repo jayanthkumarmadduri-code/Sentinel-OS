@@ -6,15 +6,3 @@ contextBridge.exposeInMainWorld('electronAPI', {
   maximize: () => ipcRenderer.send('window:maximize'),
   close: () => ipcRenderer.send('window:close'),
 });
-
-// Declare the interface for TypeScript
-declare global {
-  interface Window {
-    electronAPI: {
-      platform: string;
-      minimize: () => void;
-      maximize: () => void;
-      close: () => void;
-    };
-  }
-}

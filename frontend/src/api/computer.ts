@@ -27,7 +27,7 @@ export const computerApi = {
   ): Promise<ComputerActionResponse> {
     const client = getApiClient();
     return client.post<ComputerActionResponse>(
-      '/computer/action',
+      `/computer/action?confirmation_granted=${confirmationGranted}`,
       action,
       undefined,
       false

@@ -1,8 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
-import { Plus, Activity, Zap, Clock, CheckCircle, XCircle, Volume2, VolumeX, Square } from 'lucide-react';
+import { Plus, Activity, Square } from 'lucide-react';
 import { ChatWindow } from '@/components/chat/ChatWindow';
 import { InputBar } from '@/components/chat/InputBar';
-import { Loading } from '@/components/ui/Loading';
 import { Error as ErrorState } from '@/components/ui/Error';
 import { SentinelOrb, type OrbState } from '@/components/chat/SentinelOrb';
 import { SentinelHUD } from '@/components/hud/SentinelHUD';
@@ -11,7 +10,7 @@ import { voiceApi } from '@/api/voice';
 import { workflowsApi } from '@/api/workflows';
 import { computerApi } from '@/api/computer';
 import { useVoicePlayback } from '@/hooks/useVoicePlayback';
-import type { Conversation, Message, MessageState } from '@/types';
+import type { Conversation, Message } from '@/types';
 
 const QUICK_COMMANDS = [
   "What's my system status?",
@@ -39,11 +38,11 @@ export function ChatPage() {
     }
     return false;
   });
-  const [activeWorkflowId, setActiveWorkflowId] = useState<string | null>(null);
-  const [visionObservation, setVisionObservation] = useState<string | null>(null);
-  const [visionStatus, setVisionStatus] = useState<'idle' | 'analyzing' | 'success' | 'error'>('idle');
-  const [visionMetadata, setVisionMetadata] = useState<{ provider: string; model: string } | null>(null);
-  const [visionError, setVisionError] = useState<string | null>(null);
+  const [activeWorkflowId] = useState<string | null>(null);
+  const [visionObservation] = useState<string | null>(null);
+  const [visionStatus] = useState<'idle' | 'analyzing' | 'success' | 'error'>('idle');
+  const [visionMetadata] = useState<{ provider: string; model: string } | null>(null);
+  const [visionError] = useState<string | null>(null);
   const [voiceState, setVoiceState] = useState<'IDLE' | 'SPEAKING' | 'ERROR'>('IDLE');
   const prefersReducedMotion = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const chatEndRef = useRef<HTMLDivElement>(null);
@@ -143,6 +142,26 @@ export function ChatPage() {
             : conv,
         ),
       );
+
+      // Phase 11C voice bridge: speak the assistant response when voice is enabled.
+      // Own try/catch so a TTS/playback failure never disturbs the displayed text.
+      if (voiceEnabled) {
+        try {
+          const voiceResponse = await voiceApi.synthesize(response.response);
+          const audioData = voiceResponse.audio_output?.audio_data ?? null;
+          const mimeType = voiceResponse.audio_output?.mime_type ?? '';
+
+          if (audioData && mimeType) {
+            setVoiceState('SPEAKING');
+            await play(audioData, mimeType, () => setVoiceState('IDLE'));
+          } else {
+            setVoiceState('IDLE');
+          }
+        } catch (voiceError) {
+          console.error('Voice synthesis/playback failed:', voiceError);
+          setVoiceState('ERROR');
+        }
+      }
     } catch (err) {
       const errorText = err instanceof Error
         ? err.message

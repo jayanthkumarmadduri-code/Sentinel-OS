@@ -1,8 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { VisionHUD } from './VisionHUD';
 import { ComputerHUD } from './ComputerHUD';
 import { WorkflowHUD } from './WorkflowHUD';
-import { visionApi } from '@/api/vision';
 import { computerApi } from '@/api/computer';
 import { workflowsApi } from '@/api/workflows';
 
@@ -68,16 +67,23 @@ export function SentinelHUD({
   const handleComputerConfirm = async () => {
     if (!computerAction) return;
     try {
-      await computerApi.executeAction(computerAction, true);
+      // Parent-mediated flow: Chat.tsx executes the action with the user-granted
+      // confirmation, so SentinelHUD must not duplicate the execution path.
+      await onComputerConfirm(computerAction);
       setComputerStatus('executing');
       // Refresh state after action
       setTimeout(async () => {
         const state = await computerApi.getState();
         setComputerState(state);
+        // Action executed: clear pending action and return HUD to idle
+        setComputerAction(null);
+        setComputerStatus('idle');
       }, 1000);
     } catch (err) {
       setComputerStatus('error');
       setComputerError(err instanceof Error ? err.message : 'Action failed');
+      // Failed action is no longer pending
+      setComputerAction(null);
     }
   };
 

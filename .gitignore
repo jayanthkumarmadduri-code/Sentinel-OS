@@ -38,3 +38,4 @@ npm-debug.log*
 # Editor
 .vscode/
 .idea/
+.freebuff/

@@ -1,4 +1,4 @@
-import React from 'react';
+
 
 export type OrbState = 'IDLE' | 'THINKING' | 'RESPONDING' | 'SPEAKING' | 'ERROR';
 
@@ -99,6 +99,14 @@ export function SentinelOrb({ state, voiceEnabled, className = '' }: SentinelOrb
             opacity: state === 'IDLE' ? 0.3 : 0.6
           }}
         />
+
+        {/* Voice Mode Indicator */}
+        {voiceEnabled && (
+          <div
+            className="absolute -inset-5 rounded-full border border-dashed border-accent/30"
+            aria-hidden="true"
+          />
+        )}
 
         {/* Inner Core */}
         <div

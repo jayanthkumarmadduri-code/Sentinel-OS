@@ -4,7 +4,7 @@
  * Note: These tests require Vitest and should be run when the environment is set up
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 
 describe('API Types', () => {
   it('should have correct LoginRequest structure', () => {

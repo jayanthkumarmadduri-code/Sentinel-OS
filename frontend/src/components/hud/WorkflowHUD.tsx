@@ -1,4 +1,3 @@
-import React from 'react';
 
 export interface WorkflowHUDProps {
   workflowId: string | null;
@@ -18,7 +17,6 @@ export function WorkflowHUD({
   currentStepIndex,
   totalSteps,
   currentStepDescription,
-  requiresConfirmation,
   onConfirm,
   currentStepId,
   error
