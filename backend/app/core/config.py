@@ -87,6 +87,9 @@ class Settings(BaseSettings):
     WORKFLOW_MAX_TOOL_CALLS: int = Field(default=20, gt=0, le=100)
     WORKFLOW_REQUIRE_CONFIRMATION_FOR_COMPUTER_ACTIONS: bool = True
 
+    # Audit configuration (Phase 12A)
+    AUDIT_MAX_QUERY_LIMIT: int = Field(default=200, gt=0, le=1000)
+
 
 @lru_cache
 def get_settings() -> Settings:

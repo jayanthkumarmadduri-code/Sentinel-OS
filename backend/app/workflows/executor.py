@@ -3,6 +3,7 @@
 from datetime import datetime
 from typing import Any
 
+from app.audit.service import EVENT_WORKFLOW_CONFIRM, EVENT_WORKFLOW_STEP, AuditService
 from app.computer.service import ComputerService
 from app.core.logging import get_logger
 from app.tools import ToolRegistry
@@ -59,11 +60,26 @@ class WorkflowExecutor:
         if not workflow.can_execute():
             raise WorkflowExecutionError(f"Workflow cannot execute in state: {workflow.status}")
 
-        # Validate workflow limits
-        self._check_workflow_limits(workflow)
+        try:
+            # Validate workflow limits
+            self._check_workflow_limits(workflow)
 
-        # Validate step
-        self._validate_step(step)
+            # Validate step (registry membership, retry bounds)
+            self._validate_step(step)
+        except Exception as exc:
+            AuditService.record_event_detached(
+                EVENT_WORKFLOW_STEP,
+                user_id=workflow.user_id,
+                resource_type="workflow_step",
+                resource_id=step.step_id,
+                success=False,
+                error=str(exc)[:500],
+                details={
+                    "workflow_id": workflow.workflow_id,
+                    "tool_name": step.tool_name,
+                },
+            )
+            raise
 
         # Update step status
         step.status = WorkflowStepStatus.VALIDATING
@@ -73,6 +89,20 @@ class WorkflowExecutor:
         if step.requires_confirmation and not step.confirmation_granted:
             workflow.status = WorkflowStatus.WAITING_CONFIRMATION
             step.status = WorkflowStepStatus.PENDING
+            AuditService.record_event_detached(
+                EVENT_WORKFLOW_STEP,
+                user_id=workflow.user_id,
+                resource_type="workflow_step",
+                resource_id=step.step_id,
+                success=False,
+                error="Step requires confirmation",
+                details={
+                    "workflow_id": workflow.workflow_id,
+                    "tool_name": step.tool_name,
+                    "requires_confirmation": True,
+                    "confirmation_granted": False,
+                },
+            )
             return
 
         # Execute step
@@ -126,11 +156,35 @@ class WorkflowExecutor:
                 workflow.tool_call_count += 1
             workflow.updated_at = datetime.utcnow()
 
+            AuditService.record_event_detached(
+                EVENT_WORKFLOW_STEP,
+                user_id=workflow.user_id,
+                resource_type="workflow_step",
+                resource_id=step.step_id,
+                success=True,
+                details={
+                    "workflow_id": workflow.workflow_id,
+                    "tool_name": step.tool_name,
+                },
+            )
+
         except Exception as exc:
             step.status = WorkflowStepStatus.FAILED
             step.error = str(exc)
             workflow.status = WorkflowStatus.FAILED
             workflow.failure_reason = str(exc)
+            AuditService.record_event_detached(
+                EVENT_WORKFLOW_STEP,
+                user_id=workflow.user_id,
+                resource_type="workflow_step",
+                resource_id=step.step_id,
+                success=False,
+                error=str(exc)[:500],
+                details={
+                    "workflow_id": workflow.workflow_id,
+                    "tool_name": step.tool_name,
+                },
+            )
             raise WorkflowExecutionError(f"Step execution failed: {exc}") from exc
 
     def _check_workflow_limits(self, workflow: Workflow) -> None:
@@ -319,3 +373,15 @@ class WorkflowExecutor:
         step.confirmation_granted = True
         workflow.status = WorkflowStatus.READY
         workflow.updated_at = datetime.utcnow()
+
+        AuditService.record_event_detached(
+            EVENT_WORKFLOW_CONFIRM,
+            user_id=workflow.user_id,
+            resource_type="workflow_step",
+            resource_id=step.step_id,
+            success=True,
+            details={
+                "workflow_id": workflow.workflow_id,
+                "tool_name": step.tool_name,
+            },
+        )

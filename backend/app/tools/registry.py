@@ -1,3 +1,4 @@
+from app.audit.service import EVENT_TOOL_EXECUTION, AuditService
 from app.tools.base import Tool, ToolExecutionError, ToolNotFoundError, ToolRegistrationError, ToolResult, ToolPermission
 
 
@@ -99,27 +100,47 @@ class ToolRegistry:
         return True, None
     
     def execute(self, name: str, **kwargs) -> ToolResult:
-        """Execute a registered tool by name with given parameters."""
+        """Execute a registered tool by name with given parameters.
+
+        Args:
+            name: Registered tool name
+            _audit_user_id (popped from kwargs): optional acting user id for
+                the audit trail; never forwarded to the tool
+            **kwargs: Tool parameters
+        """
+        _audit_user_id = kwargs.pop("_audit_user_id", None)
         try:
             tool = self.get(name)
             result = tool.execute(**kwargs)
-            return result
         except ToolNotFoundError:
-            return ToolResult(
+            result = ToolResult(
                 success=False,
                 error=f"Tool '{name}' not found",
             )
         except ToolExecutionError as exc:
-            return ToolResult(
+            result = ToolResult(
                 success=False,
                 error=str(exc),
             )
-        except Exception as exc:
+        except Exception:
             # Catch any unexpected errors to prevent exposing internal details
-            return ToolResult(
+            result = ToolResult(
                 success=False,
                 error="Tool execution failed",
             )
+
+        # Audit every execution outcome. Only parameter NAMES are recorded —
+        # values may contain user content and are never persisted.
+        AuditService.record_event_detached(
+            EVENT_TOOL_EXECUTION,
+            user_id=_audit_user_id,
+            resource_type="tool",
+            resource_id=name,
+            success=result.success,
+            error=result.error,
+            details={"parameter_names": sorted(kwargs.keys())},
+        )
+        return result
     
     def has_tool(self, name: str) -> bool:
         """Check if a tool is registered."""

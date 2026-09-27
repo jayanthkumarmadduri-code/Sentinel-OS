@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import Any
 
+from app.audit.service import EVENT_COMPUTER_ACTION, AuditService
 from app.computer.base import (
     ComputerActionError,
     ComputerConfigurationError,
@@ -110,19 +111,29 @@ class ComputerService:
         self,
         action: ComputerAction,
         confirmation_granted: bool = False,
+        user_id: int | None = None,
     ) -> ComputerActionResult:
         """Execute a computer action with permission and confirmation checks.
 
         Args:
             action: Computer action to execute
             confirmation_granted: Whether confirmation was granted for this action
+            user_id: Optional acting user id, recorded in the audit trail
 
         Returns:
             ComputerActionResult with execution result
         """
+        audit_user_id = user_id
         try:
             # Check if computer-use is enabled
             if not self.settings.COMPUTER_USE_ENABLED:
+                self._audit(
+                    action["action_type"],
+                    success=False,
+                    user_id=audit_user_id,
+                    error="Computer-use is disabled in configuration",
+                    confirmation_granted=confirmation_granted,
+                )
                 return ComputerActionResult(
                     success=False,
                     action_type=action["action_type"],
@@ -131,6 +142,13 @@ class ComputerService:
 
             # Check action count limit
             if self._action_count >= self.settings.COMPUTER_MAX_ACTIONS_PER_REQUEST:
+                self._audit(
+                    action["action_type"],
+                    success=False,
+                    user_id=audit_user_id,
+                    error="Maximum action count limit reached",
+                    confirmation_granted=confirmation_granted,
+                )
                 return ComputerActionResult(
                     success=False,
                     action_type=action["action_type"],
@@ -142,6 +160,13 @@ class ComputerService:
             try:
                 action_type = ComputerActionType(action_type_str)
             except ValueError:
+                self._audit(
+                    action_type_str,
+                    success=False,
+                    user_id=audit_user_id,
+                    error=f"Invalid action type: {action_type_str}",
+                    confirmation_granted=confirmation_granted,
+                )
                 return ComputerActionResult(
                     success=False,
                     action_type=action_type_str,
@@ -151,6 +176,13 @@ class ComputerService:
             # Check permission
             required_permission = get_required_permission(action_type_str)
             if not self._check_permission(required_permission):
+                self._audit(
+                    action_type_str,
+                    success=False,
+                    user_id=audit_user_id,
+                    error=f"Action requires permission: {required_permission.value}",
+                    confirmation_granted=confirmation_granted,
+                )
                 return ComputerActionResult(
                     success=False,
                     action_type=action_type_str,
@@ -160,6 +192,14 @@ class ComputerService:
             # Check confirmation requirement
             confirmation_required = self._requires_confirmation(action_type_str)
             if confirmation_required and not confirmation_granted:
+                self._audit(
+                    action_type_str,
+                    success=False,
+                    user_id=audit_user_id,
+                    error="Action requires confirmation",
+                    confirmation_granted=False,
+                    requires_confirmation=True,
+                )
                 return ComputerActionResult(
                     success=False,
                     action_type=action_type_str,
@@ -175,15 +215,55 @@ class ComputerService:
             if result.success:
                 self._action_count += 1
 
+            self._audit(
+                result.action_type,
+                success=result.success,
+                user_id=audit_user_id,
+                error=result.error,
+                confirmation_granted=result.confirmation_granted or confirmation_granted,
+                requires_confirmation=result.requires_confirmation,
+            )
+
             return result
 
         except Exception as exc:
             logger.exception("Computer action execution failed: %s", action_type_str)
+            self._audit(
+                action.get("action_type", "unknown"),
+                success=False,
+                user_id=audit_user_id,
+                error=f"Action execution failed: {str(exc)}",
+                confirmation_granted=confirmation_granted,
+            )
             return ComputerActionResult(
                 success=False,
                 action_type=action.get("action_type", "unknown"),
                 error=f"Action execution failed: {str(exc)}",
             )
+
+    def _audit(
+        self,
+        action_type: str,
+        *,
+        success: bool,
+        user_id: int | None,
+        error: str | None = None,
+        confirmation_granted: bool = False,
+        requires_confirmation: bool = False,
+    ) -> None:
+        """Record one best-effort audit event for this action outcome."""
+        AuditService.record_event_detached(
+            EVENT_COMPUTER_ACTION,
+            user_id=user_id,
+            resource_type="computer_action",
+            resource_id=action_type,
+            success=success,
+            error=error,
+            details={
+                "confirmation_granted": confirmation_granted,
+                "requires_confirmation": requires_confirmation,
+            },
+        )
 
     def _check_permission(self, permission: ComputerPermission) -> bool:
         """Check if a permission is granted.

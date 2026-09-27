@@ -39,6 +39,7 @@ def init_db() -> None:
     """Create database tables. Import models here as they are added."""
     from app.models import User  # noqa: F401
     from app.memory import Memory  # noqa: F401
+    from app.audit.db_models import AuditEvent  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
 

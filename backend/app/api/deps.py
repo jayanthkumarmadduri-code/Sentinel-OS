@@ -2,6 +2,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.database import get_db
 from app.core.security import decode_access_token
 from app.models.user import User
@@ -46,3 +47,21 @@ def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
     return user
+
+
+def get_admin_user(
+    current_user: User = Depends(get_current_user),
+) -> User:
+    """Admin gate for privileged read endpoints (e.g. the audit trail).
+
+    The User model has no role column yet; admin is the configured default
+    administrator account (settings.DEFAULT_ADMIN_USERNAME). This is the
+    smallest change that scopes the audit endpoint without altering auth
+    behavior. Revisit when role-based access is introduced.
+    """
+    if current_user.username != settings.DEFAULT_ADMIN_USERNAME:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin privileges required",
+        )
+    return current_user
