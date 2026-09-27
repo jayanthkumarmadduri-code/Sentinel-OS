@@ -40,6 +40,7 @@ def init_db() -> None:
     from app.models import User  # noqa: F401
     from app.memory import Memory  # noqa: F401
     from app.audit.db_models import AuditEvent  # noqa: F401
+    from app.confirmation.db_models import PendingConfirmation  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
 

@@ -26,6 +26,7 @@ class WorkflowStepResponse(BaseModel):
     error: str | None = Field(None, description="Error message if failed")
     requires_confirmation: bool = Field(default=False, description="Whether step requires confirmation")
     confirmation_granted: bool = Field(default=False, description="Whether confirmation was granted")
+    confirmation_id: str | None = Field(None, description="Server-bound confirmation id for confirmation-gated steps")
 
 
 class WorkflowObservationResponse(BaseModel):
@@ -64,6 +65,14 @@ class WorkflowErrorResponse(BaseModel):
 
 
 class WorkflowConfirmRequest(BaseModel):
-    """Request schema for confirming a workflow step."""
+    """Request schema for confirming a workflow step.
+
+    Phase 12B: confirmation-gated steps must present the server-issued
+    confirmation_id issued when the workflow paused in WAITING_CONFIRMATION.
+    """
 
     step_id: str = Field(..., description="Step ID to confirm")
+    confirmation_id: str | None = Field(
+        None,
+        description="Server-bound confirmation id (required for confirmation-gated steps)",
+    )

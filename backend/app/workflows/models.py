@@ -53,6 +53,9 @@ class WorkflowStep:
     error: str | None = None
     requires_confirmation: bool = False
     confirmation_granted: bool = False
+    # Server-bound confirmation id (Phase 12B); set when the step pauses in
+    # WAITING_CONFIRMATION, consumed at the confirm endpoint.
+    confirmation_id: str | None = None
 
 
 @dataclass

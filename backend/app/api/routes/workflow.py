@@ -1,11 +1,25 @@
 """API routes for workflow endpoints."""
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.computer.service import get_computer_service
+from app.confirmation import (
+    CONSUME_EXPIRED,
+    CONSUME_HASH_MISMATCH,
+    CONSUME_NOT_FOUND,
+    CONSUME_NOT_PENDING,
+    CONSUME_OK,
+    CONSUME_WRONG_USER,
+    ConfirmationService,
+    compute_request_hash,
+    workflow_request_payload,
+)
+from app.confirmation.service import RESOURCE_WORKFLOW_STEP
 from app.core.config import get_settings
 from app.core.logging import get_logger
+from app.database import get_db
 from app.models.user import User
 from app.schemas.workflow import (
     WorkflowConfirmRequest,
@@ -165,8 +179,14 @@ def confirm_step(
     payload: WorkflowConfirmRequest,
     current_user: User = Depends(get_current_user),
     workflow_service: WorkflowService = Depends(get_workflow_service),
+    db: Session = Depends(get_db),
 ) -> WorkflowResponse:
-    """Grant confirmation for a step requiring confirmation."""
+    """Grant confirmation for a step requiring confirmation.
+
+    Phase 12B: the step's server-bound confirmation is consumed atomically
+    before the executor marks the step confirmed. The confirm request never
+    carries action parameters.
+    """
     logger.debug(
         "Confirming step %s in workflow %s for user %s",
         payload.step_id,
@@ -175,6 +195,59 @@ def confirm_step(
     )
 
     try:
+        workflow = workflow_service.get_workflow(workflow_id, user_id=current_user.id)
+        if not workflow:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Workflow not found",
+            )
+
+        step = workflow.get_current_step()
+        if not step or step.step_id != payload.step_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Step not found or not current: {payload.step_id}",
+            )
+
+        # Consume the server-bound confirmation before confirming the step.
+        if step.requires_confirmation:
+            if not payload.confirmation_id:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="confirmation_id is required for confirmation-gated steps",
+                )
+
+            request_hash = compute_request_hash(
+                workflow_request_payload(
+                    workflow.workflow_id,
+                    step.step_id,
+                    step.tool_name,
+                    step.parameters,
+                )
+            )
+            result_code, _record = ConfirmationService.consume(
+                db,
+                confirmation_id=payload.confirmation_id,
+                user_id=current_user.id,
+                request_hash=request_hash,
+            )
+            if result_code != CONSUME_OK:
+                detail = {
+                    CONSUME_NOT_FOUND: "Confirmation not found",
+                    CONSUME_WRONG_USER: "Confirmation belongs to another user",
+                    CONSUME_EXPIRED: "Confirmation expired",
+                    CONSUME_NOT_PENDING: "Confirmation is not pending",
+                    CONSUME_HASH_MISMATCH: "Confirmation does not match this step",
+                }.get(result_code, "Confirmation could not be consumed")
+                code = {
+                    CONSUME_NOT_FOUND: status.HTTP_404_NOT_FOUND,
+                    CONSUME_WRONG_USER: status.HTTP_403_FORBIDDEN,
+                    CONSUME_EXPIRED: status.HTTP_410_GONE,
+                    CONSUME_NOT_PENDING: status.HTTP_409_CONFLICT,
+                    CONSUME_HASH_MISMATCH: status.HTTP_409_CONFLICT,
+                }.get(result_code, status.HTTP_400_BAD_REQUEST)
+                raise HTTPException(status_code=code, detail=detail)
+
         workflow = workflow_service.confirm_step(
             workflow_id=workflow_id,
             step_id=payload.step_id,
@@ -182,6 +255,8 @@ def confirm_step(
         )
         return _workflow_to_response(workflow)
 
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.error("Step confirmation failed: %s", exc)
         raise HTTPException(
@@ -231,6 +306,7 @@ def _workflow_to_response(workflow) -> WorkflowResponse:
             error=step.error,
             requires_confirmation=step.requires_confirmation,
             confirmation_granted=step.confirmation_granted,
+            confirmation_id=step.confirmation_id,
         )
         for step in workflow.steps
     ]

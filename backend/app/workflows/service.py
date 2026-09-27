@@ -5,6 +5,12 @@ from typing import Any
 
 from app.ai.service import AIService
 from app.computer.service import ComputerService
+from app.confirmation import (
+    ConfirmationService,
+    compute_request_hash,
+    workflow_request_payload,
+)
+from app.confirmation.service import RESOURCE_WORKFLOW_STEP
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.tools import ToolRegistry
@@ -154,6 +160,7 @@ class WorkflowService:
 
                 # Check if waiting for confirmation
                 if workflow.status == WorkflowStatus.WAITING_CONFIRMATION:
+                    self._bind_step_confirmation(workflow, step)
                     logger.info("Workflow %s waiting for confirmation for step %s", workflow.workflow_id, step.step_id)
                     return workflow
 
@@ -226,6 +233,17 @@ class WorkflowService:
         workflow.status = WorkflowStatus.CANCELLED
         workflow.updated_at = datetime.utcnow()
 
+        # Deny any pending confirmation for the paused step.
+        step = workflow.get_current_step()
+        if step and step.requires_confirmation and step.confirmation_id:
+            from app.database import SessionLocal
+
+            ConfirmationService.deny(
+                SessionLocal(),
+                confirmation_id=step.confirmation_id,
+                user_id=user_id if user_id is not None else workflow.user_id,
+            )
+
         logger.info("Cancelled workflow %s", workflow.workflow_id)
         return workflow
 
@@ -259,6 +277,49 @@ class WorkflowService:
 
         logger.info("Confirmed step %s in workflow %s", step_id, workflow.workflow_id)
         return workflow
+
+    def _bind_step_confirmation(self, workflow, step) -> None:
+        """Create (or rebind) the server-bound confirmation for a paused step.
+
+        Best-effort: if confirmation persistence fails the step remains paused
+        and the executor's confirmation gate still blocks execution.
+        """
+        try:
+            from app.database import SessionLocal
+
+            db = SessionLocal()
+            try:
+                request_hash = compute_request_hash(
+                    workflow_request_payload(
+                        workflow.workflow_id,
+                        step.step_id,
+                        step.tool_name,
+                        step.parameters,
+                    )
+                )
+                record = ConfirmationService.create_pending(
+                    db,
+                    user_id=workflow.user_id if workflow.user_id is not None else 0,
+                    resource_type=RESOURCE_WORKFLOW_STEP,
+                    resource_id=f"{workflow.workflow_id}:{step.step_id}",
+                    request_hash=request_hash,
+                    action_snapshot={
+                        "workflow_id": workflow.workflow_id,
+                        "step_id": step.step_id,
+                    },
+                    ttl_seconds=settings.CONFIRMATION_TTL_SECONDS,
+                )
+                db.commit()
+                step.confirmation_id = record.id
+            finally:
+                db.close()
+        except Exception as exc:
+            logger.warning(
+                "Failed to bind confirmation for workflow %s step %s: %s",
+                workflow.workflow_id,
+                step.step_id,
+                exc,
+            )
 
     def resume_workflow(self, workflow_id: str, user_id: int | None = None) -> Workflow:
         """Resume a workflow after confirmation.

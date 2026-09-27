@@ -288,6 +288,18 @@ class ComputerService:
         # Fall back to default confirmation requirements
         return requires_confirmation(action_type)
 
+    def action_requires_confirmation(self, action_type: str) -> bool:
+        """Public check used by the API layer to plan confirmations.
+
+        Pure predicate: does not execute anything and does not enforce the
+        action-count limit.
+        """
+        try:
+            ComputerActionType(action_type)
+        except ValueError:
+            return False
+        return self._requires_confirmation(action_type)
+
     def _execute_action_impl(self, action_type: ComputerActionType, parameters: dict) -> ComputerActionResult:
         """Execute the actual action implementation."""
         try:
@@ -571,6 +583,7 @@ class UnavailableComputerService:
         self,
         action: ComputerAction,
         confirmation_granted: bool = False,
+        user_id: int | None = None,
     ) -> ComputerActionResult:
         raise ComputerConfigurationError("Computer-use is disabled or not configured")
 

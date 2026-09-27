@@ -90,6 +90,9 @@ class Settings(BaseSettings):
     # Audit configuration (Phase 12A)
     AUDIT_MAX_QUERY_LIMIT: int = Field(default=200, gt=0, le=1000)
 
+    # Server-bound confirmation configuration (Phase 12B)
+    CONFIRMATION_TTL_SECONDS: int = Field(default=300, gt=0, le=3600)
+
 
 @lru_cache
 def get_settings() -> Settings:
