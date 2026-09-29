@@ -5,10 +5,28 @@ import { WorkflowHUD } from './WorkflowHUD';
 import { computerApi } from '@/api/computer';
 import { workflowsApi } from '@/api/workflows';
 
+/**
+ * Phase 12E: server-bound computer confirmation (Phase 12B backend contract).
+ * A gated action response carries a confirmation_id; execution happens only
+ * through confirm/deny of that id — never by re-POSTing the action.
+ */
+export interface PendingComputerConfirmation {
+  confirmationId: string;
+  actionType: string;
+}
+
 interface SentinelHUDProps {
   activeWorkflowId?: string | null;
-  onWorkflowConfirm: (workflowId: string, stepId: string) => void;
-  onComputerConfirm: (action: any) => void;
+  /** Phase 12E: the step's server-bound confirmation_id accompanies step_id. */
+  onWorkflowConfirm: (workflowId: string, stepId: string, confirmationId: string) => void;
+  onComputerConfirm: (action: {
+    action_type: string;
+    parameters: Record<string, unknown>;
+  }) => Promise<void>;
+  onComputerConfirmPending: (confirmationId: string) => Promise<void>;
+  onComputerDeny: (confirmationId: string) => Promise<void>;
+  pendingComputerConfirmation?: PendingComputerConfirmation | null;
+  computerPermissionDenied?: string | null;
   currentVisionObservation?: string;
   currentVisionStatus: 'idle' | 'analyzing' | 'success' | 'error';
   visionMetadata?: { provider: string; model: string };
@@ -19,6 +37,10 @@ export function SentinelHUD({
   activeWorkflowId,
   onWorkflowConfirm,
   onComputerConfirm,
+  onComputerConfirmPending,
+  onComputerDeny,
+  pendingComputerConfirmation,
+  computerPermissionDenied,
   currentVisionObservation,
   currentVisionStatus,
   visionMetadata,
@@ -65,27 +87,62 @@ export function SentinelHUD({
   }, [activeWorkflowId]);
 
   const handleComputerConfirm = async () => {
+    // Phase 12E: never confirm without a server-issued confirmation id.
+    if (pendingComputerConfirmation) {
+      try {
+        setComputerStatus('executing');
+        await onComputerConfirmPending(pendingComputerConfirmation.confirmationId);
+        // Parent clears the pending id; brief executing state, then idle.
+        setTimeout(async () => {
+          try {
+            const state = await computerApi.getState();
+            setComputerState(state);
+          } catch {
+            // State refresh is best-effort only.
+          }
+          setComputerStatus('idle');
+        }, 1000);
+      } catch (err) {
+        setComputerStatus('error');
+        setComputerError(err instanceof Error ? err.message : 'Action failed');
+      }
+      return;
+    }
+
+    // No pending id yet: request the action. The parent's response handling
+    // captures the minted confirmation_id (if the action is gated).
     if (!computerAction) return;
     try {
-      // Parent-mediated flow: Chat.tsx executes the action with the user-granted
-      // confirmation, so SentinelHUD must not duplicate the execution path.
       await onComputerConfirm(computerAction);
-      setComputerStatus('executing');
-      // Refresh state after action
-      setTimeout(async () => {
-        const state = await computerApi.getState();
-        setComputerState(state);
-        // Action executed: clear pending action and return HUD to idle
-        setComputerAction(null);
-        setComputerStatus('idle');
-      }, 1000);
+      setComputerStatus('waiting_confirmation');
     } catch (err) {
       setComputerStatus('error');
       setComputerError(err instanceof Error ? err.message : 'Action failed');
-      // Failed action is no longer pending
       setComputerAction(null);
     }
   };
+
+  const handleComputerDeny = async () => {
+    // Deny is only meaningful for a server-issued pending confirmation.
+    if (!pendingComputerConfirmation) return;
+    try {
+      await onComputerDeny(pendingComputerConfirmation.confirmationId);
+    } catch (err) {
+      setComputerStatus('error');
+      setComputerError(err instanceof Error ? err.message : 'Action failed');
+      return;
+    }
+    setComputerStatus('idle');
+    setComputerError(null);
+    setComputerAction(null);
+  };
+
+  const effectiveComputerStatus = pendingComputerConfirmation
+    ? 'waiting_confirmation'
+    : computerStatus;
+  const effectiveCurrentAction = pendingComputerConfirmation
+    ? { type: pendingComputerConfirmation.actionType, parameters: {} }
+    : computerAction;
 
   return (
     <div className="fixed right-4 top-24 flex flex-col gap-3 w-64 z-50 pointer-events-none">
@@ -108,10 +165,12 @@ export function SentinelHUD({
         <div className="animate-slide-in" style={{ animationDelay: '100ms' }}>
           <ComputerHUD
             enabled={computerState?.enabled ?? false}
-            status={computerStatus}
-            currentAction={computerAction}
+            status={effectiveComputerStatus}
+            currentAction={effectiveCurrentAction}
             lastResult={{ success: false, error: computerError ?? undefined }}
+            permissionDenied={computerPermissionDenied ?? undefined}
             onConfirm={handleComputerConfirm}
+            onDeny={handleComputerDeny}
           />
         </div>
 
@@ -125,7 +184,8 @@ export function SentinelHUD({
               currentStepDescription={workflowData.steps[workflowData.current_step_index]?.description}
               requiresConfirmation={workflowData.steps[workflowData.current_step_index]?.requires_confirmation}
               currentStepId={workflowData.steps[workflowData.current_step_index]?.step_id}
-              onConfirm={(stepId) => onWorkflowConfirm(activeWorkflowId!, stepId)}
+              confirmationId={workflowData.steps[workflowData.current_step_index]?.confirmation_id}
+              onConfirm={(stepId, confirmationId) => onWorkflowConfirm(activeWorkflowId!, stepId, confirmationId)}
               error={workflowData.failure_reason}
             />
           </div>

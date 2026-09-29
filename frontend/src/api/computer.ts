@@ -35,6 +35,30 @@ export const computerApi = {
   },
 
   /**
+   * Confirm a pending computer action (Phase 12B server-bound flow).
+   * The request carries ONLY the confirmation id: the exact action executed
+   * is the server-held snapshot.
+   */
+  async confirmAction(confirmationId: string): Promise<ComputerActionResponse> {
+    const client = getApiClient();
+    return client.post<ComputerActionResponse>(
+      `/computer/actions/${confirmationId}/confirm`
+    );
+  },
+
+  /**
+   * Deny a pending computer action. Only the owning user may deny.
+   */
+  async denyAction(confirmationId: string): Promise<{ success: boolean; denied: boolean; confirmation_id: string }> {
+    const client = getApiClient();
+    return client.post<{
+      success: boolean;
+      denied: boolean;
+      confirmation_id: string;
+    }>(`/computer/actions/${confirmationId}/deny`);
+  },
+
+  /**
    * Capture the current screen
    */
   async captureScreen(

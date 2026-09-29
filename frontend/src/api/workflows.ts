@@ -44,7 +44,9 @@ export const workflowsApi = {
   },
 
   /**
-   * Confirm a step requiring confirmation
+   * Confirm a step requiring confirmation. Phase 12B: the request must carry
+   * the complete { step_id, confirmation_id } pair (enforced by the request
+   * type); no confirmation id is ever generated client-side.
    */
   async confirmStep(
     workflowId: string,

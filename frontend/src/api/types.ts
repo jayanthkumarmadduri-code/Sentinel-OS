@@ -150,6 +150,11 @@ export interface ComputerActionResponse {
   error: string | null;
   requires_confirmation: boolean;
   confirmation_granted: boolean;
+  /**
+   * Phase 12B: server-bound confirmation id for gated actions. Present only
+   * when requires_confirmation is true; absent on denials (Phase 12C).
+   */
+  confirmation_id?: string;
 }
 
 // ============ Workflows ============
@@ -160,6 +165,11 @@ export interface WorkflowCreateRequest {
 
 export interface WorkflowConfirmRequest {
   step_id: string;
+  /**
+   * Phase 12B: server-bound confirmation id. Required by the backend for
+   * confirmation-gated steps; the request never carries action parameters.
+   */
+  confirmation_id: string;
 }
 
 export interface WorkflowStepResponse {
@@ -174,6 +184,11 @@ export interface WorkflowStepResponse {
   error: string | null;
   requires_confirmation: boolean;
   confirmation_granted: boolean;
+  /**
+   * Phase 12B: server-bound confirmation id, set while the step pauses in
+   * waiting_confirmation; consumed at the confirm endpoint.
+   */
+  confirmation_id: string | null;
 }
 
 export interface WorkflowObservationResponse {

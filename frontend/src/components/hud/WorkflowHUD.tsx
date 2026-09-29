@@ -6,7 +6,12 @@ export interface WorkflowHUDProps {
   totalSteps: number;
   currentStepDescription?: string;
   requiresConfirmation: boolean;
-  onConfirm: (stepId: string) => void;
+  /**
+   * Phase 12E: the current step's server-bound confirmation id (Phase 12B
+   * backend contract). Confirmation is impossible without it.
+   */
+  confirmationId?: string | null;
+  onConfirm: (stepId: string, confirmationId: string) => void;
   currentStepId?: string;
   error?: string;
 }
@@ -17,6 +22,7 @@ export function WorkflowHUD({
   currentStepIndex,
   totalSteps,
   currentStepDescription,
+  confirmationId,
   onConfirm,
   currentStepId,
   error
@@ -56,9 +62,9 @@ export function WorkflowHUD({
           </p>
         </div>
 
-        {status === 'waiting_confirmation' && currentStepId && (
+        {status === 'waiting_confirmation' && currentStepId && confirmationId && (
           <button
-            onClick={() => onConfirm(currentStepId)}
+            onClick={() => onConfirm(currentStepId, confirmationId)}
             className="w-full py-1 text-[10px] font-bold uppercase tracking-tighter bg-accent text-sentinel-900 rounded hover:bg-white transition-colors"
           >
             Approve Step

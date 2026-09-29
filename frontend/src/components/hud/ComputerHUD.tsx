@@ -10,10 +10,14 @@ export interface ComputerHUDProps {
     success: boolean;
     error?: string;
   };
+  /** Phase 12E: distinct permission-denied message (Phase 12C/12D backend denials). */
+  permissionDenied?: string;
   onConfirm: () => void;
+  /** Phase 12E: deny the pending confirmation (optional; hides button when absent). */
+  onDeny?: () => void;
 }
 
-export function ComputerHUD({ enabled, status, currentAction, lastResult, onConfirm }: ComputerHUDProps) {
+export function ComputerHUD({ enabled, status, currentAction, lastResult, permissionDenied, onConfirm, onDeny }: ComputerHUDProps) {
   if (!enabled) return null;
 
   return (
@@ -40,12 +44,29 @@ export function ComputerHUD({ enabled, status, currentAction, lastResult, onConf
             <p className="font-medium mb-1">Confirmation Required</p>
             <p className="text-sentinel-400">Execute {currentAction?.type}?</p>
           </div>
-          <button
-            onClick={onConfirm}
-            className="w-full py-1 text-[10px] font-bold uppercase tracking-tighter bg-accent text-sentinel-900 rounded hover:bg-white transition-colors"
-          >
-            Grant Permission
-          </button>
+          <div className="flex gap-2">
+            <button
+              onClick={onConfirm}
+              className="flex-1 py-1 text-[10px] font-bold uppercase tracking-tighter bg-accent text-sentinel-900 rounded hover:bg-white transition-colors"
+            >
+              Confirm
+            </button>
+            {onDeny && (
+              <button
+                onClick={onDeny}
+                className="flex-1 py-1 text-[10px] font-bold uppercase tracking-tighter border border-accent-red/60 text-accent-red rounded hover:bg-accent-red/10 transition-colors"
+              >
+                Deny
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {permissionDenied && (
+        <div className="text-xs text-accent-red bg-accent-red/10 p-2 rounded border border-accent-red/30">
+          <p className="font-medium mb-1">Permission Denied</p>
+          <p className="text-sentinel-400">{permissionDenied}</p>
         </div>
       )}
 

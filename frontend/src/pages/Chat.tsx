@@ -39,6 +39,14 @@ export function ChatPage() {
     return false;
   });
   const [activeWorkflowId] = useState<string | null>(null);
+  // Phase 12E: server-bound computer confirmation (Phase 12B backend contract).
+  // A gated action response carries a confirmation_id; execution happens only
+  // through confirm/deny of that id — never by re-POSTing the action.
+  const [pendingComputerConfirmation, setPendingComputerConfirmation] = useState<{
+    confirmationId: string;
+    actionType: string;
+  } | null>(null);
+  const [computerPermissionDenied, setComputerPermissionDenied] = useState<string | null>(null);
   const [visionObservation] = useState<string | null>(null);
   const [visionStatus] = useState<'idle' | 'analyzing' | 'success' | 'error'>('idle');
   const [visionMetadata] = useState<{ provider: string; model: string } | null>(null);
@@ -247,20 +255,83 @@ export function ChatPage() {
     root.style.setProperty('--sentinel-ambient-color', config.ambient);
   }, [isProcessing, error, voiceState, activeConversation]);
 
-  const handleWorkflowConfirm = async (workflowId: string, stepId: string) => {
+  const handleWorkflowConfirm = async (
+    workflowId: string,
+    stepId: string,
+    confirmationId: string
+  ) => {
+    // Phase 12E: never call the confirm endpoint without the server-issued
+    // confirmation id (backend rejects gated confirms without it).
+    if (!confirmationId) return;
     try {
-      await workflowsApi.confirmStep(workflowId, { step_id: stepId });
+      await workflowsApi.confirmStep(workflowId, {
+        step_id: stepId,
+        confirmation_id: confirmationId,
+      });
       await workflowsApi.resume(workflowId);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Confirmation failed');
     }
   };
 
-  const handleComputerConfirm = async (action: any) => {
+  const handleComputerConfirm = async (action: {
+    action_type: string;
+    parameters: Record<string, unknown>;
+  }) => {
+    setComputerPermissionDenied(null);
     try {
-      await computerApi.executeAction(action, true);
+      const data = await computerApi.executeAction(action, true);
+
+      if (data.requires_confirmation && data.confirmation_id) {
+        // Gated action: the server minted a pending confirmation. Surface it
+        // to the HUD; execution happens via confirmAction only.
+        setPendingComputerConfirmation({
+          confirmationId: data.confirmation_id,
+          actionType: data.action_type,
+        });
+        return;
+      }
+
+      if (!data.success) {
+        // Phase 12C/12D: permission denials arrive as HTTP 200 + success=false.
+        // Keep them distinguishable from ordinary execution errors.
+        const message = data.error ?? 'Action failed';
+        if (message.toLowerCase().includes('permission')) {
+          setComputerPermissionDenied(message);
+        } else {
+          setError(message);
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Action failed');
+    }
+  };
+
+  const handleComputerConfirmPending = async (confirmationId: string) => {
+    try {
+      const data = await computerApi.confirmAction(confirmationId);
+      setPendingComputerConfirmation(null);
+      if (!data.success) {
+        const message = data.error ?? 'Action failed';
+        if (message.toLowerCase().includes('permission')) {
+          setComputerPermissionDenied(message);
+        } else {
+          setError(message);
+        }
+      }
+    } catch (err) {
+      setPendingComputerConfirmation(null);
+      setError(err instanceof Error ? err.message : 'Confirmation failed');
+    }
+  };
+
+  const handleComputerDeny = async (confirmationId: string) => {
+    try {
+      await computerApi.denyAction(confirmationId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Deny failed');
+    } finally {
+      setPendingComputerConfirmation(null);
     }
   };
 
@@ -329,6 +400,10 @@ export function ChatPage() {
               activeWorkflowId={activeWorkflowId}
               onWorkflowConfirm={handleWorkflowConfirm}
               onComputerConfirm={handleComputerConfirm}
+              onComputerConfirmPending={handleComputerConfirmPending}
+              onComputerDeny={handleComputerDeny}
+              pendingComputerConfirmation={pendingComputerConfirmation}
+              computerPermissionDenied={computerPermissionDenied}
               currentVisionObservation={visionObservation ?? undefined}
               currentVisionStatus={visionStatus}
               visionMetadata={visionMetadata ?? undefined}
