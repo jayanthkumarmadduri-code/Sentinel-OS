@@ -116,7 +116,7 @@ class WorkflowExecutor:
                 # Conversation-only step
                 result = {"success": True, "data": "Conversation step completed"}
             elif step.tool_name == "computer_use":
-                result = self._execute_computer_step(step)
+                result = self._execute_computer_step(workflow, step)
             else:
                 result = self._execute_tool_step(step)
 
@@ -260,10 +260,12 @@ class WorkflowExecutor:
                 "error": str(exc),
             }
 
-    def _execute_computer_step(self, step: WorkflowStep) -> dict:
+    def _execute_computer_step(self, workflow: Workflow, step: WorkflowStep) -> dict:
         """Execute a computer step through ComputerService.
 
         Args:
+            workflow: Owning workflow (supplies the acting user for Phase 12C
+                permission enforcement)
             step: Step to execute
 
         Returns:
@@ -290,10 +292,13 @@ class WorkflowExecutor:
                 parameters=action_params,
             )
 
-            # Execute through computer service
+            # Execute through computer service. Phase 12C: the workflow owner's
+            # identity is enforced by ComputerService before execution and
+            # before any confirmation gate.
             computer_result = self.computer_service.execute_action(
                 action=computer_action,
                 confirmation_granted=step.confirmation_granted,
+                user_id=workflow.user_id,
             )
 
             # Convert to dict format

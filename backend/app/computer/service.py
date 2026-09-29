@@ -173,9 +173,10 @@ class ComputerService:
                     error=f"Invalid action type: {action_type_str}",
                 )
 
-            # Check permission
+            # Check permission (Phase 12C: user-aware; runs BEFORE the
+            # confirmation gate so denied actions never create confirmations)
             required_permission = get_required_permission(action_type_str)
-            if not self._check_permission(required_permission):
+            if not self.check_permission(required_permission, user_id=audit_user_id):
                 self._audit(
                     action_type_str,
                     success=False,
@@ -265,15 +266,62 @@ class ComputerService:
             },
         )
 
-    def _check_permission(self, permission: ComputerPermission) -> bool:
-        """Check if a permission is granted.
+    def check_permission(self, permission: ComputerPermission, user_id: int | None = None) -> bool:
+        """Check if a permission is granted (public; used by API precheck too).
 
-        In Phase 9, all permissions are granted by default when computer-use
-        is enabled. This can be extended with user-specific permission checks.
+        Phase 12C behavior:
+        - PERMISSIONS_ENFORCED=false (default): preserve the Phase 9-12B
+          behavior — all permissions granted while computer-use is enabled.
+        - PERMISSIONS_ENFORCED=true: default-deny unless the acting user has
+          an explicit grant. The configured default admin account is exempt
+          (DEFAULT_ADMIN_USERNAME convention from Phase 12A).
+
+        With enforcement on, a denial is audited here so a single decision
+        produces exactly one permission_denied event, whichever caller
+        (execute_action or the API route precheck) invokes it.
         """
-        # For Phase 9, grant all permissions if computer-use is enabled
-        # Future phases can implement user-specific permission systems
-        return self.settings.COMPUTER_USE_ENABLED
+        if not self.settings.COMPUTER_USE_ENABLED:
+            return False
+
+        if not self.settings.PERMISSIONS_ENFORCED:
+            return True
+
+        if user_id is None:
+            # Enforcement on but no identity: fail closed.
+            self._audit_permission_denied(permission, None)
+            return False
+
+        # Admin exemption (username-based convention; no role tables).
+        from app.database import SessionLocal
+        from app.services.auth import AuthService
+
+        db = SessionLocal()
+        try:
+            user = AuthService.get_user_by_id(db, user_id)
+            if user is not None and user.username == self.settings.DEFAULT_ADMIN_USERNAME:
+                return True
+            from app.permissions.service import PermissionService
+
+            if PermissionService.has_grant(db, user_id, permission.value):
+                return True
+        finally:
+            db.close()
+
+        self._audit_permission_denied(permission, user_id)
+        return False
+
+    def _audit_permission_denied(self, permission: ComputerPermission, user_id: int | None) -> None:
+        """Record a permission_denied audit event (identifiers only)."""
+        from app.audit.service import EVENT_PERMISSION_DENIED
+
+        AuditService.record_event_detached(
+            EVENT_PERMISSION_DENIED,
+            user_id=user_id,
+            resource_type="permission",
+            resource_id=permission.value,
+            success=False,
+            error="Permission not granted to user",
+        )
 
     def _requires_confirmation(self, action_type: str) -> bool:
         """Check if an action requires confirmation based on configuration."""

@@ -37,7 +37,9 @@ class ComputerUseTool:
             "required": False,
         },
     ]
-    permission = ToolPermission.SAFE_COMPUTATION
+    # Phase 12C: honest classification — computer interaction is not a
+    # "safe computation". Enforcement remains in ComputerService.
+    permission = ToolPermission.INTERACTIVE
 
     # Supported action types
     SUPPORTED_ACTIONS = {

@@ -128,6 +128,19 @@ async def execute_computer_action(
             safety_level=permission_level.value,
         )
 
+        # Phase 12C: enforce the acting user's permissions BEFORE minting any
+        # confirmation. A user without the required permission never receives
+        # a pending record; with enforcement on, the check audits the denial.
+        if not computer_service.check_permission(required_permission, user_id=current_user.id):
+            return {
+                "success": False,
+                "action_type": action_type,
+                "data": None,
+                "error": f"Action requires permission: {required_permission.value}",
+                "requires_confirmation": False,
+                "confirmation_granted": False,
+            }
+
         # Confirmation-gated actions NEVER execute here. Create a pending
         # confirmation bound to this user and this exact request.
         if computer_action["confirmation_required"] or computer_service.action_requires_confirmation(action_type):

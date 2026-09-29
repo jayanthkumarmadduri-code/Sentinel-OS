@@ -6,6 +6,10 @@ class ToolPermission(str, Enum):
     """Permission categories for tools."""
     READ_ONLY = "read_only"
     SAFE_COMPUTATION = "safe_computation"
+    # Phase 12C: tools that interact with the environment (e.g. computer
+    # use). Classification only — user-level enforcement lives in
+    # ComputerService.
+    INTERACTIVE = "interactive"
 
 
 class ToolParameter(TypedDict):

@@ -71,7 +71,11 @@ class ToolRegistry:
         # Validate tool permission
         if hasattr(tool, 'permission'):
             from app.tools.base import ToolPermission
-            valid_permissions = {ToolPermission.READ_ONLY, ToolPermission.SAFE_COMPUTATION}
+            valid_permissions = {
+                ToolPermission.READ_ONLY,
+                ToolPermission.SAFE_COMPUTATION,
+                ToolPermission.INTERACTIVE,
+            }
             if tool.permission not in valid_permissions:
                 return False, f"Tool '{tool_name}' has unsupported permission level"
         

@@ -29,6 +29,9 @@ EVENT_CONFIRMATION_DENIED = "confirmation_denied"
 EVENT_CONFIRMATION_EXPIRED = "confirmation_expired"
 EVENT_CONFIRMATION_REPLAY = "confirmation_replay"
 EVENT_CONFIRMATION_MISMATCH = "confirmation_mismatch"
+EVENT_PERMISSION_GRANTED = "permission_granted"
+EVENT_PERMISSION_REVOKED = "permission_revoked"
+EVENT_PERMISSION_DENIED = "permission_denied"
 
 # Well-known event types for caller convenience.
 KNOWN_EVENT_TYPES = {
@@ -44,6 +47,9 @@ KNOWN_EVENT_TYPES = {
     EVENT_CONFIRMATION_EXPIRED,
     EVENT_CONFIRMATION_REPLAY,
     EVENT_CONFIRMATION_MISMATCH,
+    EVENT_PERMISSION_GRANTED,
+    EVENT_PERMISSION_REVOKED,
+    EVENT_PERMISSION_DENIED,
 }
 
 

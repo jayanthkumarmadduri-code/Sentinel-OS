@@ -93,6 +93,11 @@ class Settings(BaseSettings):
     # Server-bound confirmation configuration (Phase 12B)
     CONFIRMATION_TTL_SECONDS: int = Field(default=300, gt=0, le=3600)
 
+    # Per-user permission enforcement (Phase 12C).
+    # False preserves Phase 9-12B behavior (all actions allowed when
+    # computer-use is enabled). True enables default-deny per-user grants.
+    PERMISSIONS_ENFORCED: bool = False
+
 
 @lru_cache
 def get_settings() -> Settings:
