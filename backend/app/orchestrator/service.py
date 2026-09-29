@@ -544,10 +544,13 @@ class SentinelOrchestrator:
                 safety_level=permission_level.value,
             )
 
-            # Execute through computer service
+            # Execute through computer service. Phase 12D: the acting user's
+            # identity is threaded through so per-user permission enforcement
+            # (PERMISSIONS_ENFORCED=true) evaluates the correct user's grants.
             computer_result = self.computer_service.execute_action(
                 action=computer_action,
                 confirmation_granted=confirmation_granted,
+                user_id=self.user_id,
             )
 
             # Format result for orchestrator response

@@ -560,6 +560,29 @@ def _auth_for(client, username: str, password: str) -> dict:
     return {"Authorization": f"Bearer {login.json()['access_token']}"}
 
 
+def _target_user_id(client, username: str = "perm_target12c", password: str = "permtargetpass123") -> int:
+    """Create (or fetch) a real target user and return its id.
+
+    Phase 12D: the permissions API returns 404 for nonexistent user ids, so
+    API tests must grant to a user that actually exists.
+    """
+    from app.models.user import User
+
+    db = SessionLocal()
+    try:
+        existing = db.query(User).filter(User.username == username).first()
+        if existing is not None:
+            return existing.id
+    finally:
+        db.close()
+    client.post("/api/v1/users", json={"username": username, "password": password})
+    db = SessionLocal()
+    try:
+        return db.query(User).filter(User.username == username).first().id
+    finally:
+        db.close()
+
+
 class TestPermissionAPI:
     def setup_method(self):
         _cleanup_grants()
@@ -602,8 +625,9 @@ class TestPermissionAPI:
         assert data["grants"] == []
 
     def test_grant_via_api(self, client, auth_headers):
+        target = _target_user_id(client)
         response = client.post(
-            "/api/v1/permissions/7",
+            f"/api/v1/permissions/{target}",
             json={"permission": "click_mouse", "granted": True},
             headers=auth_headers,
         )
@@ -612,45 +636,48 @@ class TestPermissionAPI:
         assert data["granted"] is True
         assert data["granted_by"] == 1
 
-        listing = client.get("/api/v1/permissions/7", headers=auth_headers).json()
+        listing = client.get(f"/api/v1/permissions/{target}", headers=auth_headers).json()
         assert listing["effective_permissions"] == ["click_mouse"]
 
     def test_revoke_via_api(self, client, auth_headers):
+        target = _target_user_id(client)
         client.post(
-            "/api/v1/permissions/7",
+            f"/api/v1/permissions/{target}",
             json={"permission": "click_mouse", "granted": True},
             headers=auth_headers,
         )
         response = client.post(
-            "/api/v1/permissions/7",
+            f"/api/v1/permissions/{target}",
             json={"permission": "click_mouse", "granted": False},
             headers=auth_headers,
         )
         assert response.status_code == status.HTTP_200_OK
         assert response.json()["granted"] is False
 
-        listing = client.get("/api/v1/permissions/7", headers=auth_headers).json()
+        listing = client.get(f"/api/v1/permissions/{target}", headers=auth_headers).json()
         assert listing["effective_permissions"] == []
 
     def test_delete_revoke_via_api(self, client, auth_headers):
+        target = _target_user_id(client)
         client.post(
-            "/api/v1/permissions/7",
+            f"/api/v1/permissions/{target}",
             json={"permission": "move_mouse", "granted": True},
             headers=auth_headers,
         )
-        response = client.delete("/api/v1/permissions/7/move_mouse", headers=auth_headers)
+        response = client.delete(f"/api/v1/permissions/{target}/move_mouse", headers=auth_headers)
         assert response.status_code == status.HTTP_200_OK
         assert response.json()["granted"] is False
 
     def test_unknown_permission_422(self, client, auth_headers):
+        target = _target_user_id(client)  # real user: exercises the 422, not the 404
         response = client.post(
-            "/api/v1/permissions/7",
+            f"/api/v1/permissions/{target}",
             json={"permission": "not_a_permission", "granted": True},
             headers=auth_headers,
         )
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
 
-        response = client.delete("/api/v1/permissions/7/not_a_permission", headers=auth_headers)
+        response = client.delete(f"/api/v1/permissions/{target}/not_a_permission", headers=auth_headers)
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
 
     def test_grant_then_action_succeeds_end_to_end(self, client, auth_headers, monkeypatch):

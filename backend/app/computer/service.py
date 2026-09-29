@@ -542,11 +542,17 @@ class ComputerService:
         max_height: int | None = None,
         image_format: str = "png",
         vision_service: Any = None,
+        user_id: int | None = None,
     ) -> dict:
         """Capture screen and analyze through VisionService.
 
         This method integrates screen capture with vision analysis, providing
         the foundation for the future loop: SCREEN CAPTURE → VISION → UNDERSTAND UI.
+
+        Phase 12D: the capture is gated behind the same per-user permission
+        check as every other computer action (READ_SCREEN). With enforcement
+        on, a missing user identity fails closed; with enforcement off the
+        legacy behavior (capture allowed) is preserved.
 
         Args:
             instruction: Optional instruction for vision analysis
@@ -554,10 +560,21 @@ class ComputerService:
             max_height: Maximum height for captured image
             image_format: Image format for capture
             vision_service: Optional VisionService instance for analysis
+            user_id: Optional acting user id for permission enforcement
 
         Returns:
             Dict with screen capture result and optional vision analysis
         """
+        # Phase 12D: permission boundary — no device primitive access without
+        # passing the same check_permission path used by execute_action.
+        if not self.check_permission(ComputerPermission.READ_SCREEN, user_id=user_id):
+            return {
+                "success": False,
+                "capture": None,
+                "vision": None,
+                "error": f"Action requires permission: {ComputerPermission.READ_SCREEN.value}",
+            }
+
         # Capture screen
         capture_result = self._execute_screen_capture({
             "max_width": max_width,
