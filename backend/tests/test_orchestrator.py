@@ -1208,18 +1208,34 @@ class TestPhase6ToolSelection:
 
         planner = Planner()
         
-        # Unit conversion requests
-        requests = [
-            "Convert 5 km to meters",
-            "Convert 100 kg to grams",
-            "Convert 32 Fahrenheit to Celsius",
-        ]
+        # Unit conversion requests -> parameters extracted deterministically
+        cases = {
+            "Convert 5 km to meters": {
+                "category": "length",
+                "value": 5.0,
+                "from_unit": "km",
+                "to_unit": "meter",
+            },
+            "Convert 100 kg to grams": {
+                "category": "mass",
+                "value": 100.0,
+                "from_unit": "kg",
+                "to_unit": "gram",
+            },
+            "Convert 32 Fahrenheit to Celsius": {
+                "category": "temperature",
+                "value": 32.0,
+                "from_unit": "fahrenheit",
+                "to_unit": "celsius",
+            },
+        }
         
-        for request_text in requests:
+        for request_text, expected in cases.items():
             request = OrchestrationRequest(message=request_text)
             decision = planner.plan(request)
-            if decision.requires_tool:
-                assert decision.tool_name == "unit_conversion"
+            assert decision.requires_tool is True
+            assert decision.tool_name == "unit_conversion"
+            assert decision.parameters == expected
 
     def test_system_info_request_still_works(self):
         from app.orchestrator.planner import Planner
@@ -1312,11 +1328,113 @@ class TestPhase6ToolExecution:
         orchestrator.planner._identify_tool = lambda req: "unit_conversion"
         orchestrator.planner._determine_tool_requirement = lambda intent, req: True
         
-        # Test that the tool can be executed with parameters
-        result = tool_registry.execute("unit_conversion", category="length", value=5, from_unit="km", to_unit="m")
-        
-        assert result.success is True
-        assert result.data["result"] == 5000.0
+        # Full orchestrator lifecycle: planner -> validation -> execution.
+        result = orchestrator.process_request(
+            OrchestrationRequest(message="Convert 5 km to meters")
+        )
+
+        assert result.status == "completed"
+        assert result.tool_name == "unit_conversion"
+        assert "result: 5000.0" in result.response.lower()
+
+
+class TestUnitConversionParameterPlumbing:
+    """End-to-end orchestrator execution with the real planner and extractor."""
+
+    @staticmethod
+    def _orchestrator(user_id: int | None = None) -> SentinelOrchestrator:
+        mock_ai_service = MagicMock(spec=AIService)
+        mock_ai_service.generate_response.return_value = AIServiceResponse(
+            response="Conversion complete",
+            provider="mock",
+            model="test-model",
+        )
+
+        tool_registry = ToolRegistry()
+        tool_registry.register(UnitConversionTool())
+
+        return SentinelOrchestrator(
+            mock_ai_service, tool_registry=tool_registry, user_id=user_id
+        )
+
+    def test_length_conversion_completes_end_to_end(self):
+        result = self._orchestrator().process_request(
+            OrchestrationRequest(message="Convert 5 km to meters")
+        )
+
+        assert result.status == "completed"
+        assert result.tool_name == "unit_conversion"
+        assert "5000.0" in result.response
+
+    def test_mass_conversion_completes_end_to_end(self):
+        result = self._orchestrator().process_request(
+            OrchestrationRequest(message="Convert 100 kilograms to grams")
+        )
+
+        assert result.status == "completed"
+        assert "100000.0" in result.response
+
+    def test_temperature_conversion_completes_end_to_end(self):
+        result = self._orchestrator().process_request(
+            OrchestrationRequest(message="Convert 100 celsius to fahrenheit")
+        )
+
+        assert result.status == "completed"
+        assert "212.0" in result.response
+
+    def test_cross_category_conversion_fails_closed(self):
+        result = self._orchestrator().process_request(
+            OrchestrationRequest(message="Convert 5 km to kg")
+        )
+
+        assert result.status == "failed"
+        assert "validation failed" in result.response.lower()
+
+    def test_ambiguous_compound_conversion_fails_closed(self):
+        result = self._orchestrator().process_request(
+            OrchestrationRequest(message="Convert 5 ft 2 in to cm")
+        )
+
+        assert result.status == "failed"
+        assert "validation failed" in result.response.lower()
+
+    def test_audit_records_parameter_names_without_values(self):
+        import json
+
+        from app.audit.db_models import AuditEvent
+        from app.audit.service import EVENT_TOOL_EXECUTION
+        from app.database import SessionLocal, init_db
+
+        init_db()
+
+        result = self._orchestrator(user_id=7).process_request(
+            OrchestrationRequest(message="Convert 1234 km to meters")
+        )
+        assert result.status == "completed"
+
+        db = SessionLocal()
+        try:
+            event = (
+                db.query(AuditEvent)
+                .filter(AuditEvent.event_type == EVENT_TOOL_EXECUTION)
+                .order_by(AuditEvent.id.desc())
+                .first()
+            )
+        finally:
+            db.close()
+
+        assert event is not None
+        assert event.resource_id == "unit_conversion"
+        assert event.user_id == 7
+        assert event.details["parameter_names"] == [
+            "category",
+            "from_unit",
+            "to_unit",
+            "value",
+        ]
+        serialized = json.dumps(event.details or {})
+        assert "1234" not in serialized
+        assert "1234000" not in serialized
 
 
 class TestPhase6ParameterValidation:

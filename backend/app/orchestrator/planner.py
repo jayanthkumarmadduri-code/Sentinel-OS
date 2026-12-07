@@ -2,6 +2,7 @@ import json
 
 from app.ai.service import AIService
 from app.orchestrator.models import OrchestrationDecision, OrchestrationRequest, TaskIntent
+from app.orchestrator.parameter_extraction import extract_tool_parameters
 from app.orchestrator.tool_selection import ToolSelectionDecision, ToolSelectionError, ToolValidationError
 
 
@@ -21,11 +22,16 @@ class Planner:
             try:
                 tool_selection = self._get_model_tool_selection(request, intent)
                 if tool_selection and tool_selection.get("requires_tool"):
+                    tool_name = tool_selection.get("tool_name")
+                    parameters = tool_selection.get("parameters") or {}
+                    if not parameters:
+                        parameters = extract_tool_parameters(tool_name, request.message)
                     return OrchestrationDecision(
                         intent=intent,
                         requires_tool=True,
-                        tool_name=tool_selection.get("tool_name"),
+                        tool_name=tool_name,
                         reasoning=tool_selection.get("reasoning", "Model-assisted tool selection"),
+                        parameters=parameters,
                     )
             except (ToolSelectionError, json.JSONDecodeError, ValueError):
                 # Fail closed: if model selection fails, fall back to no tool
@@ -35,11 +41,15 @@ class Planner:
         requires_tool = self._determine_tool_requirement(intent, request)
         
         if requires_tool:
+            tool_name = self._identify_tool(request)
             return OrchestrationDecision(
                 intent=intent,
                 requires_tool=True,
-                tool_name=self._identify_tool(request),
+                tool_name=tool_name,
                 reasoning="Deterministic tool selection",
+                # Deterministic extraction only; ambiguous or unsupported input
+                # yields {} so the orchestrator's validation fails closed.
+                parameters=extract_tool_parameters(tool_name, request.message),
             )
         
         return OrchestrationDecision(

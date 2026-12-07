@@ -25,11 +25,15 @@ class OrchestrationDecision:
         requires_tool: bool,
         tool_name: str | None = None,
         reasoning: str | None = None,
+        parameters: dict | None = None,
     ):
         self.intent = intent
         self.requires_tool = requires_tool
         self.tool_name = tool_name
         self.reasoning = reasoning
+        # Validated tool parameters. Additive: defaults to an empty mapping so
+        # existing decisions (and zero-parameter tools) behave unchanged.
+        self.parameters = dict(parameters or {})
 
 
 class OrchestrationResult:

@@ -227,9 +227,12 @@ class SentinelOrchestrator:
                 status="awaiting_tool",
             )
         
-        # Validate tool selection
+        # Validate tool selection with the planner-extracted parameters.
+        # Additive: tools without parameters (and unparsed requests) still
+        # validate against an empty mapping and fail closed as before.
+        tool_parameters = dict(getattr(decision, "parameters", None) or {})
         is_valid, validation_error = self.tool_registry.validate_tool_selection(
-            decision.tool_name, {}
+            decision.tool_name, tool_parameters
         )
         
         if not is_valid:
@@ -256,9 +259,15 @@ class SentinelOrchestrator:
         # Step 2: Execution
         state.status = ExecutionStatus.EXECUTING
         state.selected_tool = decision.tool_name
+        state.tool_parameters = dict(tool_parameters)
         state.increment_execution()
-        
-        tool_result = self.tool_registry.execute(decision.tool_name)
+
+        # The registry records parameter NAMES only; values are never persisted.
+        tool_result = self.tool_registry.execute(
+            decision.tool_name,
+            _audit_user_id=self.user_id,
+            **tool_parameters,
+        )
         
         # Step 3: Observation
         state.status = ExecutionStatus.OBSERVING
