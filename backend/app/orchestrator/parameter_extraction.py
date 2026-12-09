@@ -1,14 +1,19 @@
-"""Deterministic parameter extraction for the unit conversion tool.
+"""Deterministic parameter extraction for the calculator and unit conversion tools.
 
 The orchestrator used to validate every tool selection with an empty parameter
 mapping, so tools that declare required parameters could never execute. This
-module derives those parameters from the user message with a closed,
-deterministic grammar:
+module derives those parameters from the user message with closed,
+deterministic grammars:
 
-    <number> <unit> (to|in|into|as) <unit>
+    <number> <unit> (to|in|into|as) <unit>        # unit conversion
+    <number> <operator> <number>                 # calculator
 
-Only requests that resolve to exactly one unambiguous conversion produce a
-mapping. Unknown units, cross-category pairs (``5 km to kg``), compound
+``extract_tool_parameters`` dispatches on the tool the planner selected; each
+grammar lives in its own pure function (``extract_calculator_parameters`` and
+the unit conversion extractor).
+
+The unit conversion extractor resolves a request only when it produces exactly
+one unambiguous conversion. Unknown units, cross-category pairs (``5 km to kg``), compound
 measures (``5 ft 2 in``) and any request that yields zero or several candidate
 conversions return ``{}`` so the orchestrator's existing validation step fails
 closed instead of guessing.
@@ -28,16 +33,25 @@ The extractor also refuses, rather than reinterpreting:
 A rejected number is never partially parsed: a fragment is never executed as
 if it were the value the user wrote.
 
-The module is pure: no AI, no I/O and no global state mutation. Unit aliases
-are read from ``UnitConversionTool`` itself so the extractor can never drift
-from the wire format the tool accepts.
+The calculator grammar is equally closed: exactly two numeric operands and one
+operator, written infix (``25 * 8``, ``25 times 8``) or with the operation first
+(``add 5 and 3``). Chained or extra numbers, a trailing operator, percentages,
+non-finite values, reversed phrasings (``subtract 3 from 10``) and arithmetic
+carrying a unit anywhere in the message all return ``{}`` rather than a guess.
+
+The module is pure: no AI, no I/O and no global state mutation. Unit aliases and
+the calculator's operation vocabulary are read from the tools themselves, so an
+extractor can never drift from the wire format its tool accepts.
 """
 
+import math
 import re
 
+from app.tools.builtin.calculator import CalculatorTool
 from app.tools.builtin.unit_conversion import UnitConversionTool
 
 _UNIT_CONVERSION_TOOL = UnitConversionTool.name
+_CALCULATOR_TOOL = CalculatorTool.name
 
 # Word aliases in these categories take a regular plural ("meters", "grams").
 # Temperature names are mass nouns and are never pluralized.
@@ -284,21 +298,276 @@ def _resolve(
     return (category, value, from_unit, to_unit)
 
 
-def extract_tool_parameters(tool_name: str | None, message: str) -> dict:
+# ---------------------------------------------------------------------------
+# Calculator
+# ---------------------------------------------------------------------------
+
+_SYMBOL_OPERATORS: dict[str, str] = {
+    "+": "add",
+    "-": "subtract",
+    "*": "multiply",
+    "\u00d7": "multiply",  # MULTIPLICATION SIGN
+    "/": "divide",
+    "\u00f7": "divide",  # DIVISION SIGN
+}
+
+_WORD_OPERATORS: dict[str, str] = {
+    "add": "add",
+    "adds": "add",
+    "added": "add",
+    "adding": "add",
+    "plus": "add",
+    "subtract": "subtract",
+    "subtracts": "subtract",
+    "subtracted": "subtract",
+    "subtracting": "subtract",
+    "minus": "subtract",
+    "multiply": "multiply",
+    "multiplies": "multiply",
+    "multiplied": "multiply",
+    "multiplying": "multiply",
+    "times": "multiply",
+    "x": "multiply",
+    "divide": "divide",
+    "divides": "divide",
+    "divided": "divide",
+    "dividing": "divide",
+    "power": "power",
+}
+
+# Connective and politeness words that carry no arithmetic meaning. Any word
+# outside this set, the operator vocabulary and the unit aliases leaves the
+# request ambiguous, so it is refused.
+_CALCULATOR_FILLER = frozenset({
+    "a",
+    "an",
+    "and",
+    "answer",
+    "are",
+    "as",
+    "by",
+    "calc",
+    "calculate",
+    "calculated",
+    "can",
+    "compute",
+    "equal",
+    "equals",
+    "find",
+    "for",
+    "give",
+    "gives",
+    "how",
+    "is",
+    "it",
+    "just",
+    "know",
+    "me",
+    "much",
+    "my",
+    "now",
+    "of",
+    "please",
+    "quick",
+    "quickly",
+    "result",
+    "s",
+    "so",
+    "tell",
+    "thank",
+    "thanks",
+    "that",
+    "the",
+    "then",
+    "this",
+    "to",
+    "total",
+    "value",
+    "what",
+    "whats",
+    "you",
+})
+
+# Percentage needs a different input shape; faking an operand from "25% of 80"
+# would invent a value the user never wrote.
+_PERCENTAGE_PATTERN = re.compile(r"%|\bpercent(?:age)?s?\b", re.IGNORECASE)
+
+# Numeric literals this extractor cannot read exactly. As with conversions, a
+# match refuses the whole request instead of executing a partial number.
+_CALCULATOR_MALFORMED_NUMBER_PATTERNS = (
+    # Thousands separators: "1,000".
+    re.compile(r"\d\s*,\s*\d"),
+    # Scientific notation: "1e3".
+    re.compile(r"\d\s*[eE][+-]?\s*\d"),
+    # A dash glued to the digits is a range or a hyphenated literal, never a
+    # subtraction: "5-10".
+    re.compile(r"\d[-–—]\d"),
+    # En and em dashes always denote a range.
+    re.compile(r"[–—]"),
+    # Malformed decimals: "1.2.3", "1..2".
+    re.compile(r"\d\.\.|\d\.\d*\."),
+    # Leading-dot decimals: ".5" is a fragment of a literal.
+    re.compile(r"(?<![\d])\.\d"),
+    # A digit glued to a letter is a fragment too: "0x10", "10x", "8s".
+    re.compile(r"[A-Za-z]\d|\d[A-Za-z]"),
+)
+
+_CALCULATOR_TOKEN_RE = re.compile(
+    r"(?P<number>-?\d+(?:\.\d+)?)"
+    r"|(?P<op>[+\-*/\u00d7\u00f7])"
+    r"|(?P<word>[A-Za-z]+)"
+)
+
+
+def _tokenize_calculator(message: str) -> list[tuple[str, str]]:
+    """Split a message into ("number" | "op" | "word", text) tokens."""
+    tokens: list[tuple[str, str]] = []
+
+    for match in _CALCULATOR_TOKEN_RE.finditer(message):
+        number = match.group("number")
+        operator = match.group("op")
+
+        if number is not None:
+            tokens.append(("number", number))
+        elif operator is not None:
+            tokens.append(("op", operator))
+        else:
+            tokens.append(("word", match.group("word").lower()))
+
+    return tokens
+
+
+# Words that are both a conversion connector and a unit alias: ``in`` is the
+# inch alias as well as a connector. In an arithmetic request such a word is
+# connective text unless it is actually used as a measure.
+_AMBIGUOUS_UNIT_WORDS = frozenset(_CONNECTORS) & frozenset(_UNIT_INDEX)
+
+
+def _reads_as_connective(tokens: list[tuple[str, str]], index: int) -> bool:
+    """Report whether a connector word reads as plain connective text.
+
+    ``in`` is both a conversion connector and the inch alias, so testing it as
+    a unit alone would reject ``Calculate 25 * 8 in total``. It reads as
+    connective text only when a non-unit word follows it: a trailing ``in``
+    (``25 * 8 in``) or one followed by a unit or a number still means a
+    measure, so those requests stay refused.
+    """
+    next_index = index + 1
+
+    if next_index >= len(tokens):
+        return False
+
+    kind, text = tokens[next_index]
+    return kind == "word" and text not in _UNIT_INDEX
+
+
+def extract_calculator_parameters(message: str) -> dict:
+    """Extract calculator parameters from a natural-language message.
+
+    The grammar is deliberately tiny: exactly two numeric operands and exactly
+    one operator, written infix (``25 * 8``, ``25 times 8``) or with the
+    operation first (``add 5 and 3``, ``divide 100 by 4``). Operands keep the
+    order in which they appear, so ``subtract 3 from 10`` is refused rather
+    than silently computed as ``3 - 10``. A unit anywhere in the message makes
+    it a conversion request, so it is refused instead of being calculated with
+    the unit dropped.
+
+    Args:
+        message: Raw user message.
+
+    Returns:
+        ``{"operation", "a", "b"}`` for exactly one unambiguous arithmetic
+        expression, otherwise ``{}``.
+    """
+    if not message or not isinstance(message, str):
+        return {}
+
+    if _PERCENTAGE_PATTERN.search(message):
+        return {}
+
+    if any(
+        pattern.search(message) for pattern in _CALCULATOR_MALFORMED_NUMBER_PATTERNS
+    ):
+        return {}
+
+    tokens = _tokenize_calculator(message)
+    numbers: list[int] = []
+    operators: list[int] = []
+    operation: str | None = None
+
+    for index, (kind, text) in enumerate(tokens):
+        if kind == "number":
+            numbers.append(index)
+            continue
+
+        if kind == "op":
+            operators.append(index)
+            operation = _SYMBOL_OPERATORS[text]
+            continue
+
+        mapped = _WORD_OPERATORS.get(text)
+        if mapped is not None:
+            operators.append(index)
+            operation = mapped
+        elif text in _CALCULATOR_FILLER:
+            continue
+        elif text in _UNIT_INDEX:
+            # A measure anywhere in an arithmetic request (``25 * 8 km``) means
+            # the user asked for a conversion; ignoring the unit would silently
+            # change the request, so it is refused instead.
+            if text in _AMBIGUOUS_UNIT_WORDS and _reads_as_connective(tokens, index):
+                continue
+            return {}
+        else:
+            # An unrecognised word makes the arithmetic intent unclear.
+            return {}
+
+    # Exactly two operands and one operator: extra numbers (chained
+    # expressions, a stated answer) and extra operators are both refused.
+    if len(numbers) != 2 or len(operators) != 1:
+        return {}
+
+    first, second = numbers[0], numbers[1]
+
+    # Two numbers with nothing between them ("1 000") are a partially parsed
+    # literal, not two operands.
+    if second - first < 2:
+        return {}
+
+    # An operator after both operands ("25 * 8 +") has no second operand.
+    if operators[0] > second:
+        return {}
+
+    if operation is None or operation not in CalculatorTool.SUPPORTED_OPERATIONS:
+        return {}
+
+    try:
+        operand_a = float(tokens[first][1])
+        operand_b = float(tokens[second][1])
+    except (TypeError, ValueError):
+        return {}
+
+    if not (math.isfinite(operand_a) and math.isfinite(operand_b)):
+        return {}
+
+    return {"operation": operation, "a": operand_a, "b": operand_b}
+
+
+# ---------------------------------------------------------------------------
+# Unit conversion
+# ---------------------------------------------------------------------------
+
+
+def _extract_unit_conversion_parameters(message: str) -> dict:
     """Extract unit conversion parameters from a natural-language message.
 
     Args:
-        tool_name: Tool selected by the planner. Anything other than
-            ``unit_conversion`` returns an empty mapping.
         message: Raw user message.
 
     Returns:
         ``{"category", "value", "from_unit", "to_unit"}`` when exactly one
         unambiguous conversion is found, otherwise ``{}``.
     """
-    if tool_name != _UNIT_CONVERSION_TOOL:
-        return {}
-
     if not message or not isinstance(message, str):
         return {}
 
@@ -361,3 +630,24 @@ def extract_tool_parameters(tool_name: str | None, message: str) -> dict:
         "from_unit": from_unit,
         "to_unit": to_unit,
     }
+
+
+def extract_tool_parameters(tool_name: str | None, message: str) -> dict:
+    """Extract the required parameters for the planner's selected tool.
+
+    Args:
+        tool_name: Tool selected by the planner. Tools without an extractor
+            always return an empty mapping.
+        message: Raw user message.
+
+    Returns:
+        The selected tool's parameters when the message resolves
+        unambiguously, otherwise ``{}`` so validation fails closed.
+    """
+    if tool_name == _UNIT_CONVERSION_TOOL:
+        return _extract_unit_conversion_parameters(message)
+
+    if tool_name == _CALCULATOR_TOOL:
+        return extract_calculator_parameters(message)
+
+    return {}

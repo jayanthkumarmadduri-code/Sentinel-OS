@@ -1272,7 +1272,8 @@ class TestPhase6ToolExecution:
         )
         
         tool_registry = ToolRegistry()
-        tool_registry.register(CalculatorTool())
+        calculator = _RecordingCalculatorTool()
+        tool_registry.register(calculator)
         
         orchestrator = SentinelOrchestrator(mock_ai_service, tool_registry=tool_registry)
         
@@ -1280,13 +1281,22 @@ class TestPhase6ToolExecution:
         orchestrator.planner._identify_tool = lambda req: "calculator"
         orchestrator.planner._determine_tool_requirement = lambda intent, req: True
         
-        # For tools with parameters, we need to mock the tool execution path
-        # The orchestrator doesn't extract parameters from natural language yet
-        # So we test that the tool is registered and can be executed
-        result = tool_registry.execute("calculator", operation="add", a=25, b=8)
+        # Full orchestrator lifecycle: extraction -> validation -> execution -> verify.
+        result = orchestrator.process_request(
+            OrchestrationRequest(message="Calculate 25 plus 8")
+        )
         
-        assert result.success is True
-        assert result.data["result"] == 33
+        assert result.status == "completed"
+        assert result.tool_name == "calculator"
+        # Assert on the recorded ToolResult data, not on the response text.
+        assert calculator.last_result is not None
+        assert calculator.last_result.success is True
+        assert calculator.last_result.data == {
+            "operation": "add",
+            "a": 25.0,
+            "b": 8.0,
+            "result": 33.0,
+        }
 
     def test_orchestrator_executes_datetime_tool(self):
         mock_ai_service = MagicMock(spec=AIService)
@@ -1437,6 +1447,187 @@ class TestUnitConversionParameterPlumbing:
         assert "1234000" not in serialized
 
 
+class _RecordingCalculatorTool(CalculatorTool):
+    """Calculator that keeps its last ToolResult for direct assertions.
+
+    Assertions read the tool's own data, so they do not depend on the mocked AI
+    narrative or on the orchestrator's response formatting.
+    """
+
+    def __init__(self) -> None:
+        self.last_result = None
+
+    def execute(self, **kwargs):
+        self.last_result = super().execute(**kwargs)
+        return self.last_result
+
+
+class TestCalculatorParameterPlumbing:
+    """End-to-end orchestrator execution of calculator requests."""
+
+    @staticmethod
+    def _orchestrator(
+        user_id: int | None = None,
+    ) -> tuple[SentinelOrchestrator, _RecordingCalculatorTool]:
+        mock_ai_service = MagicMock(spec=AIService)
+        mock_ai_service.generate_response.return_value = AIServiceResponse(
+            response="Calculation complete",
+            provider="mock",
+            model="test-model",
+        )
+
+        calculator = _RecordingCalculatorTool()
+        tool_registry = ToolRegistry()
+        tool_registry.register(calculator)
+
+        orchestrator = SentinelOrchestrator(
+            mock_ai_service, tool_registry=tool_registry, user_id=user_id
+        )
+        return orchestrator, calculator
+
+    def test_multiply_request_completes_end_to_end(self):
+        orchestrator, calculator = self._orchestrator()
+        result = orchestrator.process_request(
+            OrchestrationRequest(message="Calculate 25 * 8")
+        )
+
+        assert result.status == "completed"
+        assert result.tool_name == "calculator"
+        assert calculator.last_result is not None
+        assert calculator.last_result.success is True
+        assert calculator.last_result.data == {
+            "operation": "multiply",
+            "a": 25.0,
+            "b": 8.0,
+            "result": 200.0,
+        }
+
+    @pytest.mark.parametrize(
+        ("message", "expected"),
+        [
+            ("Calculate 25 + 8", 33.0),
+            ("Calculate 25 - 8", 17.0),
+            ("Calculate 25 * 8", 200.0),
+            ("Calculate 25 × 8", 200.0),
+            ("Calculate 100 / 4", 25.0),
+            ("Calculate 100 ÷ 4", 25.0),
+            ("Calculate 2 power 3", 8.0),
+            ("Calculate 10 minus 4", 6.0),
+            ("Add 5 and 3", 8.0),
+            ("Multiply 10 by 5", 50.0),
+            ("Divide 100 by 4", 25.0),
+        ],
+    )
+    def test_supported_operators_complete_end_to_end(self, message, expected):
+        orchestrator, calculator = self._orchestrator()
+        result = orchestrator.process_request(OrchestrationRequest(message=message))
+
+        assert result.status == "completed"
+        assert calculator.last_result is not None
+        assert calculator.last_result.data["result"] == expected
+
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "Calculate 25 * 8 / 2",  # chained expression
+            "Calculate 25 * 8 + 2",  # chained expression
+            "Calculate 25 * 8 +",    # trailing operator
+            "Calculate 25% of 80",   # percentage is not guessed
+            "Calculate 1,000 * 2",   # a number this extractor cannot read
+            "Calculate 25 * 8 km",   # arithmetic mixed with a measure
+            "Calculate 25 * 8s",     # digit glued to a unit fragment
+        ],
+    )
+    def test_ambiguous_calculator_requests_fail_closed(self, message):
+        orchestrator, calculator = self._orchestrator()
+        result = orchestrator.process_request(OrchestrationRequest(message=message))
+
+        assert result.status == "failed"
+        assert "validation failed" in result.response.lower()
+        # Nothing reached the calculator: validation refused the request.
+        assert calculator.last_result is None
+
+
+class TestCalculatorRoutingRegression:
+    """Calculator extraction must not capture conversions or general questions."""
+
+    @pytest.mark.parametrize(
+        ("message", "expected"),
+        [
+            (
+                "Convert 5 km to meters",
+                {
+                    "category": "length",
+                    "value": 5.0,
+                    "from_unit": "km",
+                    "to_unit": "meter",
+                },
+            ),
+            (
+                "Convert 100 kg to grams",
+                {
+                    "category": "mass",
+                    "value": 100.0,
+                    "from_unit": "kg",
+                    "to_unit": "gram",
+                },
+            ),
+            (
+                "Convert 32 Fahrenheit to Celsius",
+                {
+                    "category": "temperature",
+                    "value": 32.0,
+                    "from_unit": "fahrenheit",
+                    "to_unit": "celsius",
+                },
+            ),
+        ],
+    )
+    def test_unit_conversion_requests_still_select_conversion(self, message, expected):
+        decision = Planner().plan(OrchestrationRequest(message=message))
+
+        assert decision.requires_tool is True
+        assert decision.tool_name == "unit_conversion"
+        assert decision.parameters == expected
+
+    def test_mixed_request_does_not_produce_a_calculation(self):
+        mock_ai_service = MagicMock(spec=AIService)
+        mock_ai_service.generate_response.return_value = AIServiceResponse(
+            response="ok",
+            provider="mock",
+            model="test-model",
+        )
+
+        calculator = _RecordingCalculatorTool()
+        tool_registry = ToolRegistry()
+        tool_registry.register(calculator)
+        tool_registry.register(UnitConversionTool())
+
+        orchestrator = SentinelOrchestrator(
+            mock_ai_service, tool_registry=tool_registry
+        )
+        result = orchestrator.process_request(
+            OrchestrationRequest(
+                message="Convert 5 km to meters and calculate 2 + 2"
+            )
+        )
+
+        assert result.status == "failed"
+        assert result.tool_name == "calculator"
+        # Validation fails on the missing operation, so neither the conversion
+        # nor the arithmetic is executed.
+        assert "validation failed" in result.response.lower()
+        assert "required parameter 'operation' is missing" in result.response.lower()
+        assert calculator.last_result is None
+
+    def test_general_arithmetic_question_routing_is_unchanged(self):
+        decision = Planner().plan(OrchestrationRequest(message="What is 25 * 8?"))
+
+        # Deliberately unchanged by this milestone; broadening it is out of scope.
+        assert decision.requires_tool is False
+        assert decision.tool_name is None
+
+
 class TestPhase6ParameterValidation:
     """Test Phase 6 parameter validation."""
 
@@ -1491,7 +1682,8 @@ class TestPhase6ExecutionLifecycle:
         )
         
         tool_registry = ToolRegistry()
-        tool_registry.register(CalculatorTool())
+        calculator = _RecordingCalculatorTool()
+        tool_registry.register(calculator)
         
         orchestrator = SentinelOrchestrator(mock_ai_service, tool_registry=tool_registry)
         
@@ -1499,13 +1691,22 @@ class TestPhase6ExecutionLifecycle:
         orchestrator.planner._identify_tool = lambda req: "calculator"
         orchestrator.planner._determine_tool_requirement = lambda intent, req: True
         
-        # The orchestrator doesn't extract parameters from natural language yet
-        # So we test that the tool can be executed directly through the registry
-        # This validates the execution lifecycle components
-        result = tool_registry.execute("calculator", operation="add", a=10, b=5)
+        # Full lifecycle: extraction -> validation -> execution -> verification.
+        result = orchestrator.process_request(
+            OrchestrationRequest(message="Calculate 10 + 5")
+        )
         
-        assert result.success is True
-        assert result.data["result"] == 15
+        assert result.status == "completed"
+        assert result.tool_name == "calculator"
+        # Assert on the recorded ToolResult data, not on the response text.
+        assert calculator.last_result is not None
+        assert calculator.last_result.success is True
+        assert calculator.last_result.data == {
+            "operation": "add",
+            "a": 10.0,
+            "b": 5.0,
+            "result": 15.0,
+        }
         
         # Verify the tool goes through the registry's validation
         is_valid, error = tool_registry.validate_tool_selection("calculator", {"operation": "add", "a": 10, "b": 5})

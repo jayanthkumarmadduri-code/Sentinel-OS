@@ -344,6 +344,21 @@ class TestCalculatorTool:
         assert result.success is True
         assert result.data["result"] == 8
 
+    def test_calculator_power_negative_base_integer_exponent(self):
+        tool = CalculatorTool()
+        result = tool.execute(operation="power", a=-2, b=3)
+
+        assert result.success is True
+        assert result.data["result"] == -8
+
+    def test_calculator_power_negative_base_fractional_exponent_rejected(self):
+        tool = CalculatorTool()
+        result = tool.execute(operation="power", a=-8, b=0.5)
+
+        assert result.success is False
+        assert "non-integer exponent" in result.error.lower()
+        assert "not supported" in result.error.lower()
+
     def test_calculator_percentage(self):
         tool = CalculatorTool()
         result = tool.execute(operation="percentage", a=25)
@@ -385,6 +400,74 @@ class TestCalculatorTool:
         
         assert result.success is False
         assert "exceeds maximum" in result.error.lower()
+
+    def test_calculator_add_result_bound(self):
+        tool = CalculatorTool()
+        result = tool.execute(operation="add", a=1_000_000_000, b=1_000_000_000)
+
+        assert result.success is False
+        assert "exceeds maximum" in result.error.lower()
+
+    def test_calculator_subtract_result_bound(self):
+        tool = CalculatorTool()
+        result = tool.execute(operation="subtract", a=-1_000_000_000, b=1_000_000_000)
+
+        assert result.success is False
+        assert "exceeds maximum" in result.error.lower()
+
+    def test_calculator_add_at_bound_still_succeeds(self):
+        tool = CalculatorTool()
+        result = tool.execute(operation="add", a=999_999_999, b=1)
+
+        assert result.success is True
+        assert result.data["result"] == 1_000_000_000
+
+    @pytest.mark.parametrize(
+        "operand",
+        [float("nan"), float("inf"), float("-inf")],
+        ids=["nan", "positive_infinity", "negative_infinity"],
+    )
+    def test_calculator_rejects_non_finite_operand_a(self, operand):
+        tool = CalculatorTool()
+        result = tool.execute(operation="add", a=operand, b=5)
+
+        assert result.success is False
+        assert result.data is None
+        assert result.error == "Operand 'a' must be a finite number"
+
+    @pytest.mark.parametrize(
+        "operand",
+        [float("nan"), float("inf"), float("-inf")],
+        ids=["nan", "positive_infinity", "negative_infinity"],
+    )
+    def test_calculator_rejects_non_finite_operand_b(self, operand):
+        tool = CalculatorTool()
+        result = tool.execute(operation="add", a=5, b=operand)
+
+        assert result.success is False
+        assert result.data is None
+        assert result.error == "Operand 'b' must be a finite number"
+
+    def test_calculator_rejects_non_finite_operand_for_every_operation(self):
+        tool = CalculatorTool()
+        for operation in sorted(CalculatorTool.SUPPORTED_OPERATIONS):
+            result = tool.execute(operation=operation, a=float("nan"), b=2)
+            assert result.success is False, operation
+            assert "finite" in result.error.lower(), operation
+
+    def test_calculator_percentage_rejects_non_finite_operand(self):
+        tool = CalculatorTool()
+        result = tool.execute(operation="percentage", a=float("inf"))
+
+        assert result.success is False
+        assert result.error == "Operand 'a' must be a finite number"
+
+    def test_calculator_still_accepts_large_finite_values(self):
+        tool = CalculatorTool()
+        result = tool.execute(operation="multiply", a=1_000_000_000.0, b=0.5)
+
+        assert result.success is True
+        assert result.data["result"] == 500_000_000.0
 
     def test_calculator_no_eval(self):
         tool = CalculatorTool()

@@ -1,14 +1,17 @@
-"""Tests for deterministic unit conversion parameter extraction.
+"""Tests for deterministic calculator and unit conversion parameter extraction.
 
 Covers the additive ``OrchestrationDecision.parameters`` field and the pure
-extractor that feeds it. Every ambiguous, unknown or cross-category request is
+extractors that feed it. Every ambiguous, unknown or cross-category request is
 expected to return ``{}`` so the orchestrator fails closed.
 """
 
 import pytest
 
 from app.orchestrator.models import OrchestrationDecision, TaskIntent
-from app.orchestrator.parameter_extraction import extract_tool_parameters
+from app.orchestrator.parameter_extraction import (
+    extract_calculator_parameters,
+    extract_tool_parameters,
+)
 
 
 class TestOrchestrationDecisionParameters:
@@ -299,3 +302,104 @@ class TestValidConversionsStillWork:
         assert extract_tool_parameters(
             "unit_conversion", "Convert 5 km to meters"
         )["value"] == 5.0
+
+
+class TestCalculatorParameterExtraction:
+    """Exactly two operands and one unambiguous operator, or nothing."""
+
+    @pytest.mark.parametrize(
+        ("message", "expected"),
+        [
+            ("Calculate 25 * 8", {"operation": "multiply", "a": 25.0, "b": 8.0}),
+            ("Calculate 25 × 8", {"operation": "multiply", "a": 25.0, "b": 8.0}),
+            ("calculate 25 times 8", {"operation": "multiply", "a": 25.0, "b": 8.0}),
+            ("What's 25 times 8?", {"operation": "multiply", "a": 25.0, "b": 8.0}),
+            ("What's 25 * 8?", {"operation": "multiply", "a": 25.0, "b": 8.0}),
+            ("Calculate 25 + 8", {"operation": "add", "a": 25.0, "b": 8.0}),
+            ("Calculate 25 - 8", {"operation": "subtract", "a": 25.0, "b": 8.0}),
+            ("Calculate 100 / 4", {"operation": "divide", "a": 100.0, "b": 4.0}),
+            ("Calculate 100 ÷ 4", {"operation": "divide", "a": 100.0, "b": 4.0}),
+            ("Calculate 2 power 3", {"operation": "power", "a": 2.0, "b": 3.0}),
+            ("Calculate 2 to the power of 3", {"operation": "power", "a": 2.0, "b": 3.0}),
+            ("Calculate 10 minus 4", {"operation": "subtract", "a": 10.0, "b": 4.0}),
+            ("Add 5 and 3", {"operation": "add", "a": 5.0, "b": 3.0}),
+            ("Multiply 10 by 5", {"operation": "multiply", "a": 10.0, "b": 5.0}),
+            ("Divide 100 by 4", {"operation": "divide", "a": 100.0, "b": 4.0}),
+            ("Calculate -25 * 8", {"operation": "multiply", "a": -25.0, "b": 8.0}),
+            ("Calculate 2.5 * 4", {"operation": "multiply", "a": 2.5, "b": 4.0}),
+            ("How much is 25 times 8?", {"operation": "multiply", "a": 25.0, "b": 8.0}),
+            ("Calculate 25 * 8, thanks!", {"operation": "multiply", "a": 25.0, "b": 8.0}),
+            # "in" is also the inch alias; here it is ordinary connective text.
+            ("Calculate 25 * 8 in total", {"operation": "multiply", "a": 25.0, "b": 8.0}),
+            # Operands are never reordered, so "3 from 10" is ambiguous.
+            ("Subtract 3 from 10", {}),
+        ],
+    )
+    def test_supported_and_rejected_expressions(self, message, expected):
+        assert extract_calculator_parameters(message) == expected
+
+
+class TestCalculatorFailsClosed:
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "",                            # empty message
+            "Calculate",                   # no operands
+            "Calculate 25",                # one operand
+            "Calculate 25 * 8 / 2",        # chained expression
+            "Calculate 25 * 8 + 2",        # chained expression
+            "Calculate 25 times 8 times 2",  # two operators
+            "Calculate 25 * 8 = 200",      # extra number
+            "Calculate 1 000 * 2",         # space-separated digits
+            "Calculate 1,000 * 2",         # thousands separator
+            "Calculate 1e3 * 2",           # scientific notation
+            "Calculate 1.2.3 * 2",         # malformed decimal
+            "Calculate .5 * 2",            # leading-dot fragment
+            "Calculate 5-10",              # hyphenated range
+            "Calculate 5 – 10",           # en-dash range
+            "Calculate 5 to 10",           # word range, no operator
+            "Calculate 25 *",              # trailing operator
+            "Calculate * 25 8",            # operator with adjacent operands
+            "Calculate 25 percent of 80",  # percentage is not guessed
+            "Calculate 25% of 80",         # percentage sign
+            "Calculate 25 * 8 km",         # arithmetic mixed with a measure
+            "Calculate the miles total for 25 * 8",  # measure anywhere in it
+            "Calculate 25 * 8 in",         # inch alias, not connective text
+            "Calculate 25 * 8 in feet",    # conversion target
+            "Convert 5 km to meters",      # conversion request
+            "Calculate 25 * 8 minutes ago",  # unrecognised words
+            "Calculate 25 * 8s",           # digit glued to a unit fragment
+            "Calculate 25 * 8km",          # digit glued to a unit alias
+            "Calculate 25 * 8.5s",         # digit glued to a unit after a decimal
+            "Calculate 0x10 * 2",          # letter glued to a digit
+        ],
+    )
+    def test_ambiguous_input_returns_empty(self, message):
+        assert extract_calculator_parameters(message) == {}
+
+    def test_non_finite_operand_returns_empty(self):
+        assert extract_calculator_parameters("Calculate " + "9" * 400 + " * 2") == {}
+
+    @pytest.mark.parametrize("message", [None, 123])
+    def test_non_string_message_returns_empty(self, message):
+        assert extract_calculator_parameters(message) == {}
+
+
+class TestCalculatorDispatch:
+    def test_calculator_requests_are_dispatched(self):
+        assert extract_tool_parameters("calculator", "Calculate 25 * 8") == {
+            "operation": "multiply",
+            "a": 25.0,
+            "b": 8.0,
+        }
+
+    def test_unit_conversion_requests_are_not_calculated(self):
+        assert extract_tool_parameters("unit_conversion", "Calculate 25 * 8") == {}
+
+    def test_conversion_extraction_is_unchanged_by_dispatch(self):
+        assert extract_tool_parameters("unit_conversion", "Convert 5 km to meters") == {
+            "category": "length",
+            "value": 5.0,
+            "from_unit": "km",
+            "to_unit": "meter",
+        }

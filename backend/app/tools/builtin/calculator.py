@@ -1,3 +1,5 @@
+import math
+
 from app.tools.base import Tool, ToolParameter, ToolResult, ToolPermission
 
 
@@ -43,11 +45,13 @@ class CalculatorTool:
             a = kwargs.get("a")
             b = kwargs.get("b")
             
-            # Validate operation
+            # Validate operation. The rejected value is caller-supplied text and
+            # this error is persisted in the audit trail, so it is never echoed
+            # back: only the fixed supported-operation list is reported.
             if not operation or operation not in self.SUPPORTED_OPERATIONS:
                 return ToolResult(
                     success=False,
-                    error=f"Invalid operation '{operation}'. Supported operations: {', '.join(sorted(self.SUPPORTED_OPERATIONS))}",
+                    error=f"Invalid operation. Supported operations: {', '.join(sorted(self.SUPPORTED_OPERATIONS))}",
                 )
             
             # Validate operand A
@@ -62,7 +66,16 @@ class CalculatorTool:
                     success=False,
                     error=f"Operand 'a' must be a number, got {type(a).__name__}",
                 )
-            
+
+            # Reject non-finite operands before any arithmetic. Comparisons
+            # with NaN are always false, so the bounds checks below cannot see
+            # a NaN operand; infinity would also pass every bound check.
+            if not math.isfinite(a):
+                return ToolResult(
+                    success=False,
+                    error="Operand 'a' must be a finite number",
+                )
+
             # Check bounds for operand A
             if abs(a) > self.MAX_ABS_VALUE:
                 return ToolResult(
@@ -89,7 +102,14 @@ class CalculatorTool:
                         success=False,
                         error=f"Operand 'b' must be a number, got {type(b).__name__}",
                     )
-                
+
+                # Reject non-finite operands for the same reason as operand A.
+                if not math.isfinite(b):
+                    return ToolResult(
+                        success=False,
+                        error="Operand 'b' must be a finite number",
+                    )
+
                 # Check bounds for operand B
                 if abs(b) > self.MAX_ABS_VALUE:
                     return ToolResult(
@@ -125,10 +145,18 @@ class CalculatorTool:
     def _calculate(self, operation: str, a: float, b: float | None) -> float:
         """Perform the actual calculation with safety checks."""
         if operation == "add":
-            return a + b  # type: ignore
+            result = a + b  # type: ignore
+            # Check for overflow
+            if abs(result) > self.MAX_ABS_VALUE:
+                raise ValueError("Result exceeds maximum allowed value")
+            return result
         
         elif operation == "subtract":
-            return a - b  # type: ignore
+            result = a - b  # type: ignore
+            # Check for overflow
+            if abs(result) > self.MAX_ABS_VALUE:
+                raise ValueError("Result exceeds maximum allowed value")
+            return result
         
         elif operation == "multiply":
             result = a * b  # type: ignore
@@ -152,6 +180,15 @@ class CalculatorTool:
                 raise ValueError("Power exponent exceeds maximum allowed value of 10")
             if abs(a) > 1000:
                 raise ValueError("Power base exceeds maximum allowed value of 1000")
+            # A negative base with a non-integer exponent has no real value in
+            # this tool's arithmetic: Python returns a complex number instead,
+            # which the float result and the verifier cannot handle. Real roots
+            # such as (-8) ** (1/3) are mathematically real but are still
+            # refused, because the exponent is non-integer.
+            if a < 0 and not float(b).is_integer():
+                raise ValueError(
+                    "Power of a negative base with a non-integer exponent is not supported"
+                )
             result = a ** b  # type: ignore
             # Check for overflow
             if abs(result) > self.MAX_ABS_VALUE:
@@ -163,4 +200,4 @@ class CalculatorTool:
             return (a / 100)
         
         else:
-            raise ValueError(f"Unsupported operation: {operation}")
+            raise ValueError("Unsupported operation")
